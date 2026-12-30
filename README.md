@@ -2,7 +2,7 @@
 
 Site completo de hamburgueria em estética diner norte-americana dos anos 90, em azul vivo, laranja vivo e branco, com o Zé — hambúrguer de boné virado e espátula — de mascote. Marca de **Zeck Kliglinton Duarte** (ver `MARCA.md`).
 
-**O cliente monta o lanche camada por camada** vendo a pilha se formar e o preço ao vivo, cria conta com a própria versão do mascote como foto de perfil, envia o pedido e acompanha pelo número. Junto vai o jogo **Plantão do Zé**, estilo Papa's Burgeria, em estações (Pedido, Chapa, Montagem, Acompanhamento), com modo deitado para jogar com o celular de lado, animações de cliente chegando, bebida enchendo no copo e bandeja ao servir, pontos, gorjeta, combo e ranking.
+**O cliente monta o lanche camada por camada** vendo a pilha se formar e o preço ao vivo, cria conta com a própria versão do mascote como foto de perfil, envia o pedido e acompanha pelo número. Junto vai o jogo **Plantão do Zé** em estações (Pedido, Chapa, Montagem, Acompanhamento), com modo deitado para jogar com o celular de lado, animações de cliente chegando, bebida enchendo no copo e bandeja ao servir, pontos, gorjeta, combo e ranking.
 
 Cada área da casa tem perfil e função própria, tudo conectado: pedido entra, cozinha e bar preparam nas suas filas, o estoque dá baixa automática, o financeiro registra no caixa, compras recebe do fornecedor e repõe o estoque, e o dono vê vendas, alertas, cardápio/preços e informações da casa.
 
