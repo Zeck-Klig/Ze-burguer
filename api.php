@@ -19,10 +19,18 @@ function user($pdo,$in){
   $u['avatar']=$u['avatar']?json_decode($u['avatar'],true):null; unset($u['pin_hash']); return $u;
 }
 function need($u,$roles){ if(!$u) fail('Entre na sua conta.',401); if($roles && !in_array($u['role'],$roles,true) && $u['role']!=='dono') fail('Seu perfil não acessa esta área.',403); }
+// Matriz de acesso: cliente monta/pede/acompanha/joga; chapa e bar só
+// recebem comandas; dono supervisiona; financeiro/compras/estoque só a área.
+function needCliente($u){ if(!$u) fail('Entre na sua conta.',401); if($u['role']!=='cliente') fail('Conta da equipe não faz pedido: quem pede é o cliente.',403); }
 $u = user($pdo,$in);
 switch($action){
 case 'bootstrap':
   $cat=$pdo->query('SELECT id,item_key AS `key`,name,category,price_cents AS priceCents,stock_qty AS stockQty,min_stock AS minStock,active FROM ingredients ORDER BY id')->fetchAll();
+  $papel=$u['role']??'visitante';
+  foreach($cat as &$g){ // chapa/bar/financeiro não veem preços; estoque só cliente/dono
+    if(!in_array($papel,['visitante','cliente','dono'],true)) unset($g['priceCents']);
+    if(!in_array($papel,['dono','estoque','compras'],true)) unset($g['stockQty'],$g['minStock']);
+  } unset($g);
   $set=$pdo->query('SELECT data FROM settings WHERE id=1')->fetch();
   out(['ok'=>true,'catalog'=>$cat,'settings'=>$set?json_decode($set['data'],true):null,'user'=>$u]);
 case 'register':
@@ -42,7 +50,7 @@ case 'logout':
 case 'updateavatar':
   need($u,null); $pdo->prepare('UPDATE users SET avatar=? WHERE id=?')->execute([json_encode($in['avatar']??null),$u['id']]); out(['ok'=>true]);
 case 'placeorder':
-  need($u,null); $items=$in['items']??[]; if(!$items||count($items)>12) fail('Comanda vazia ou acima de 12 itens.');
+  needCliente($u); $items=$in['items']??[]; if(!$items||count($items)>12) fail('Comanda vazia ou acima de 12 itens.');
   $pdo->beginTransaction(); $total=0; $rows=[];
   foreach($items as $it){
     $price=0; $layers=$it['layers']??[];
@@ -59,24 +67,30 @@ case 'placeorder':
   $pdo->prepare("INSERT INTO transactions(kind,label,amount_cents) VALUES('entrada',?,?)")->execute(['Pedido #'.$oid,$total]);
   $pdo->commit(); out(['ok'=>true,'orderId'=>(int)$oid,'totalCents'=>$total]);
 case 'myorders':
-  need($u,null);
+  need($u,['cliente']); // dono entra pela supervisão
   $sql=$u['role']==='dono'?'SELECT * FROM orders ORDER BY id DESC LIMIT 50':'SELECT * FROM orders WHERE user_id=? ORDER BY id DESC LIMIT 50';
   $s=$pdo->prepare($sql); $s->execute($u['role']==='dono'?[]:[$u['id']]); $orders=$s->fetchAll();
   foreach($orders as &$o){ $s=$pdo->prepare('SELECT * FROM order_items WHERE order_id=?'); $s->execute([$o['id']]); $o['items']=$s->fetchAll(); }
   out(['ok'=>true,'orders'=>$orders]);
 case 'stationqueue':
-  $st=$in['station']??'cozinha'; need($u,[$st]);
+  $st=$in['station']??'cozinha'; if(!in_array($st,['cozinha','bar'],true)) fail('Estação inválida.');
+  need($u,[$st]); // chapa só vê a chapa, bar só vê o bar; dono supervisiona
   $s=$pdo->prepare("SELECT i.*,o.customer_name,o.created_at FROM order_items i JOIN orders o ON o.id=i.order_id WHERE i.station=? AND i.status<>'pronto' AND o.status NOT IN('entregue','cancelado') ORDER BY i.id");
-  $s->execute([$st]); out(['ok'=>true,'items'=>$s->fetchAll()]);
+  $s->execute([$st]); $items=$s->fetchAll();
+  foreach($items as &$i) unset($i['price_cents']); // fila não mostra preço
+  out(['ok'=>true,'items'=>$items]);
 case 'setitemstatus':
   need($u,['cozinha','bar']); $st=in_array($in['status']??'',['preparando','pronto'],true)?$in['status']:'preparando';
+  $s=$pdo->prepare('SELECT station FROM order_items WHERE id=?'); $s->execute([(int)($in['itemId']??0)]); $est=$s->fetchColumn();
+  if(!$est) fail('Item não encontrado.');
+  if($u['role']!=='dono' && $est!==$u['role']) fail('Este item é de outra estação.',403);
   $pdo->prepare('UPDATE order_items SET status=? WHERE id=?')->execute([$st,(int)($in['itemId']??0)]);
   $s=$pdo->prepare('SELECT order_id FROM order_items WHERE id=?'); $s->execute([(int)($in['itemId']??0)]); $oid=$s->fetchColumn();
   if($oid){ $s=$pdo->prepare("SELECT COUNT(*) FROM order_items WHERE order_id=? AND status<>'pronto'"); $s->execute([$oid]);
     $pdo->prepare('UPDATE orders SET status=? WHERE id=?')->execute([$s->fetchColumn()==0?'pronto':'preparando',$oid]); }
   out(['ok'=>true]);
 case 'setorderstatus':
-  need($u,null); $st=$in['status']??''; if(!in_array($st,['entregue','cancelado'],true)) fail('Status inválido.');
+  need($u,['cliente']); // só o cliente dono do pedido ou o dono da casa $st=$in['status']??''; if(!in_array($st,['entregue','cancelado'],true)) fail('Status inválido.');
   $s=$pdo->prepare('SELECT * FROM orders WHERE id=?'); $s->execute([(int)($in['orderId']??0)]); $o=$s->fetch();
   if(!$o) fail('Pedido não encontrado.'); if($u['role']==='cliente' && (int)$o['user_id']!==(int)$u['id']) fail('Pedido de outra conta.',403);
   if(in_array($o['status'],['entregue','cancelado'],true)) fail('Pedido já encerrado.');
@@ -88,7 +102,11 @@ case 'ownerdashboard':
   $today=$pdo->query("SELECT COUNT(*) c,COALESCE(SUM(total_cents),0) t FROM orders WHERE DATE(created_at)=CURDATE() AND status<>'cancelado'")->fetch();
   $week=$pdo->query("SELECT DATE(created_at) d,COALESCE(SUM(total_cents),0) t FROM orders WHERE created_at>=CURDATE()-INTERVAL 6 DAY AND status<>'cancelado' GROUP BY DATE(created_at) ORDER BY d")->fetchAll();
   $alerts=$pdo->query('SELECT name,stock_qty AS stockQty,min_stock AS minStock FROM ingredients WHERE stock_qty<=min_stock ORDER BY stock_qty')->fetchAll();
-  out(['ok'=>true,'today'=>$today,'week'=>$week,'alerts'=>$alerts]);
+  $queues=['cozinha'=>0,'bar'=>0];
+  foreach($pdo->query("SELECT station,COUNT(*) c FROM order_items WHERE status<>'pronto' GROUP BY station")->fetchAll() as $q) $queues[$q['station']]=(int)$q['c'];
+  $recent=$pdo->query('SELECT id,customer_name,status,total_cents FROM orders ORDER BY id DESC LIMIT 10')->fetchAll();
+  $team=$pdo->query("SELECT name,username,role FROM users WHERE role<>'cliente' ORDER BY role,name")->fetchAll();
+  out(['ok'=>true,'today'=>$today,'week'=>$week,'alerts'=>$alerts,'queues'=>$queues,'recentOrders'=>$recent,'team'=>$team]);
 case 'finance':
   need($u,['financeiro']);
   $rows=$pdo->query('SELECT * FROM transactions ORDER BY id DESC LIMIT 100')->fetchAll();
@@ -128,6 +146,7 @@ case 'updatesettings':
 case 'ranking':
   out(['ok'=>true,'scores'=>$pdo->query('SELECT name,points,created_at FROM scores ORDER BY points DESC LIMIT 20')->fetchAll()]);
 case 'submitscore':
+  if($u && $u['role']!=='cliente') fail('O jogo é do cliente; conta da equipe trabalha na sua área.',403);
   $pdo->prepare('INSERT INTO scores(user_id,name,points) VALUES(?,?,?)')->execute([$u?$u['id']:null,$u?$u['name']:($in['name']??'Jogador'),max(0,(int)($in['points']??0))]); out(['ok'=>true]);
 default: fail('Ação desconhecida.',404);
 }

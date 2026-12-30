@@ -37,3 +37,21 @@ Na sua própria instalação, as contas da equipe nascem com PIN `1234` (usuári
 
 ## Licença e marca
 Código para estudo e reuso com o cabeçalho de marca mantido; o nome e o mascote Zé Burger são marca de Zeck Kliglinton Duarte. Ver `MARCA.md` e `LICENSE`.
+
+## Matriz de acesso por perfil
+
+Cada tipo de conta tem tela inicial e menu próprios, e o servidor bloqueia
+ações fora do papel:
+
+| Perfil | Vê e faz | Não faz |
+|---|---|---|
+| Cliente | Monta o lanche, pede, acompanha, joga, edita o mascote | Áreas da equipe |
+| Chapa (cozinha) | Recebe comandas da chapa, marca preparando/pronto | Montar/pedir, ver preços, fila do bar |
+| Bar | Recebe comandas de bebidas/shakes, marca preparando/pronto | Montar/pedir, ver preços, fila da chapa |
+| Dono | Visão geral, cardápio/preços, relatórios, equipe, supervisão das filas e pedidos | Pedir como cliente |
+| Financeiro | Caixa, lançamentos e fechamento | Pedidos e outras áreas |
+| Compras/Fornecedor | Fornecedores e pedidos de compra | Pedidos e outras áreas |
+| Estoque | Contagem, mínimo e alertas | Pedidos e outras áreas |
+
+Ao entrar, cada perfil cai direto no seu trabalho; telas fora do acesso
+redirecionam para a tela do perfil.

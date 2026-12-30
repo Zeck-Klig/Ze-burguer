@@ -4,33 +4,55 @@ var app=document.getElementById('app'),catalogo=[],settings=null,user=null,token
 var view=localStorage.getItem('zb-view')||'montar';
 var rascunho=JSON.parse(localStorage.getItem('zb-draft')||'{"nome":"Meu lanche","camadas":[],"comanda":[]}');
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
-function money(c){return 'R$ '+(c/100).toFixed(2).replace('.',',');}
+function money(c){return 'R$ '+((+c||0)/100).toFixed(2).replace('.',',');}
 function api(action,data){data=data||{};data.token=token;return fetch('api.php?action='+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}).then(function(r){return r.json();}).then(function(j){if(!j.ok)throw new Error(j.error||'Erro');return j;});}
 function salvarRascunho(){localStorage.setItem('zb-draft',JSON.stringify(rascunho));}
 function item(k){return catalogo.find(function(i){return i.key===k;});}
 function precoCamadas(){return rascunho.camadas.reduce(function(t,k){var i=item(k);return t+(i?i.priceCents:0);},0);}
 var cores={pao:'#f4a950',blend:'#7a3b12',queijo:'#ffb703',acompanhamento:'#7ac74f',molho:'#e63946',bebida:'#4cc9f0',shake:'#f7a8c4',porcao:'#ffd166'};
+// Matriz de acesso: cada perfil tem tela inicial e menu próprios.
+// Cliente monta/pede/acompanha/joga; chapa e bar só recebem comandas;
+// dono supervisiona; financeiro, compras e estoque só a própria área.
+var AREAS={cozinha:'Fila da chapa',bar:'Fila do bar',dono:'Painel do dono',financeiro:'Financeiro',compras:'Compras e Fornecedor',estoque:'Estoque'};
+function ehEquipe(){return !!(user&&AREAS[user.role]);}
+function telaInicial(){return ehEquipe()?'painel':'montar';}
+function viewsPermitidas(){
+ var pub=['sobre','enderecos','contato'];
+ if(!user)return['montar','jogo','entrar'].concat(pub);
+ if(user.role==='cliente')return['montar','jogo','pedidos','conta'].concat(pub);
+ if(user.role==='dono')return['painel','pedidos','conta'].concat(pub);
+ return['painel','conta'].concat(pub);
+}
+function menuDoPerfil(){
+ if(!user)return[['montar','Montar lanche'],['jogo','Jogo']];
+ if(user.role==='cliente')return[['montar','Montar lanche'],['jogo','Jogo'],['pedidos','Meus pedidos']];
+ if(user.role==='dono')return[['painel','Painel do dono'],['pedidos','Pedidos da casa']];
+ return[['painel',AREAS[user.role]]];
+}
 function topo(){
  document.getElementById('mascoteTopo').innerHTML=window.ZBAvatar(user?user.avatar:null);
- document.getElementById('btnEntrar').textContent=user?(user.name.split(' ')[0]+' ('+user.role+')'):'Entrar';
- var areas={cozinha:'Cozinha',bar:'Bar',dono:'Painel do dono',financeiro:'Financeiro',compras:'Compras e Fornecedor',estoque:'Estoque'};
- var menu=document.getElementById('menuEquipe');
- menu.innerHTML=user&&areas[user.role]?'<button data-view="painel">'+areas[user.role]+'</button>':'';
- menu.querySelectorAll('[data-view]').forEach(function(b){b.onclick=function(){ir(b.dataset.view);};});
+ var botoes=menuDoPerfil().map(function(m){return '<button data-view="'+m[0]+'">'+m[1]+'</button>';}).join('');
+ document.getElementById('navTopo').innerHTML=botoes
+  +'<button id="btnTema" title="Tema claro, automático ou escuro">Tema</button>'
+  +'<button id="btnEntrar">'+(user?esc(user.name.split(' ')[0]+' ('+user.role+')'):'Entrar')+'</button>';
+ document.getElementById('menuViews').innerHTML=botoes
+  +'<button data-view="sobre">Sobre nós</button><button data-view="enderecos">Endereços</button><button data-view="contato">Contato</button>'
+  +(user?'<button data-view="conta">Minha conta</button>':'<button data-view="entrar">Entrar</button>');
+   var bt=document.getElementById('btnTema'); if(bt){bt.onclick=function(){tema=temas[(temas.indexOf(tema)+1)%3];localStorage.setItem('zb-tema',tema);aplicarTema();}; aplicarTema();}
 }
-function ir(v){view=v;localStorage.setItem('zb-view',v);document.getElementById('menuLateral').hidden=true;render();window.scrollTo(0,0);}
+function ir(v){if(viewsPermitidas().indexOf(v)<0)v=telaInicial();view=v;localStorage.setItem('zb-view',v);document.getElementById('menuLateral').hidden=true;render();window.scrollTo(0,0);}
 document.querySelectorAll('[data-view]').forEach(function(b){b.onclick=function(){ir(b.dataset.view);};});
 document.getElementById('btnMenu').onclick=function(){document.getElementById('menuLateral').hidden=false;};
 document.getElementById('fecharMenu').onclick=function(){document.getElementById('menuLateral').hidden=true;};
 document.getElementById('btnEntrar').onclick=function(){ir(user?'conta':'entrar');};
 var temas=['auto','light','dark'];var tema=localStorage.getItem('zb-tema')||'auto';
-function aplicarTema(){document.documentElement.dataset.theme=tema;document.getElementById('btnTema').textContent='Tema: '+({auto:'Automático',light:'Claro',dark:'Escuro'})[tema];}
-document.getElementById('btnTema').onclick=function(){tema=temas[(temas.indexOf(tema)+1)%3];localStorage.setItem('zb-tema',tema);aplicarTema();};
+function aplicarTema(){document.documentElement.dataset.theme=tema;var bt=document.getElementById('btnTema');if(bt)bt.textContent='Tema: '+({auto:'Automático',light:'Claro',dark:'Escuro'})[tema];}
 aplicarTema();document.getElementById('ano').textContent=new Date().getFullYear();
 window.addEventListener('scroll',function(){localStorage.setItem('zb-scroll-'+view,String(window.scrollY));},{passive:true});
 function restaurarScroll(){var y=+localStorage.getItem('zb-scroll-'+view)||0;if(y)requestAnimationFrame(function(){window.scrollTo(0,y);});}
 
 function vMontar(){
+ if(ehEquipe())return ir('painel');
  var cats=[['pao','Pão'],['blend','Blend'],['queijo','Queijo'],['acompanhamento','Acompanhamentos'],['molho','Molhos']];
  var classicos=[['X-Tudo do Zé',['pao-brioche','blend-classico','queijo-cheddar','bacon','ovo','alface','tomate','molho-casa']],['Smash da Esquina',['pao-gergelim','blend-smash','queijo-mucarela','picles','molho-ketchup']],['Veggie Neon',['pao-integral','blend-veggie','queijo-prato','alface','tomate','cebola-roxa']]];
  app.innerHTML='<section class="hero"><h1>Monta teu lanche, sem regra e sem julgamento</h1><p>Camada por camada, vendo a pilha se formar e o preço ao vivo. O Zé monta, tu manda.</p></section>'
@@ -68,7 +90,7 @@ function vEntrar(){
  app.innerHTML='<div class="grid"><div class="card"><h2>Entrar</h2><label>Usuário<input id="u"></label><label>PIN<input id="p" type="password" inputmode="numeric"></label><button class="btn" id="login">Entrar</button><p id="msg"></p></div>'
  +'<div class="card"><h2>Criar conta</h2><label>Nome<input id="rn"></label><label>Usuário<input id="ru"></label><label>PIN (4+ dígitos)<input id="rp" type="password" inputmode="numeric"></label><h3>Teu mascote</h3>'+ed.html+'<button class="btn" id="registrar">Criar conta</button></div></div>';
  ed.ligar();
- function entrar(r){token=r.token;user=r.user;localStorage.setItem('zb-token',token);topo();ir('montar');}
+ function entrar(r){token=r.token;user=r.user;localStorage.setItem('zb-token',token);topo();ir(telaInicial());}
  document.getElementById('login').onclick=function(){api('login',{username:document.getElementById('u').value,pin:document.getElementById('p').value}).then(entrar).catch(function(e){document.getElementById('msg').textContent=e.message;});};
  document.getElementById('registrar').onclick=function(){api('register',{name:document.getElementById('rn').value,username:document.getElementById('ru').value,pin:document.getElementById('rp').value,avatar:ed.valor()}).then(entrar).catch(function(e){alert(e.message);});};
 }
@@ -77,10 +99,10 @@ function vConta(){
  app.innerHTML='<div class="card"><h2>'+esc(user.name)+'</h2><p>Perfil: '+esc(user.role)+'</p>'+ed.html+'<button class="btn" id="salvarAv">Salvar mascote</button> <button class="btn azul" id="sair">Sair</button></div>';
  ed.ligar();
  document.getElementById('salvarAv').onclick=function(){api('updateavatar',{avatar:ed.valor()}).then(function(){user.avatar=ed.valor();topo();alert('Mascote salvo!');});};
- document.getElementById('sair').onclick=function(){api('logout',{}).finally(function(){token='';user=null;localStorage.removeItem('zb-token');topo();ir('montar');});};
+ document.getElementById('sair').onclick=function(){api('logout',{}).finally(function(){token='';user=null;localStorage.removeItem('zb-token');topo();ir(telaInicial());});};
 }
 function vPedidos(){
- if(!user)return ir('entrar');
+ if(!user)return ir('entrar'); if(ehEquipe()&&user.role!=='dono')return ir('painel');
  app.innerHTML='<h2>Meus pedidos</h2><p>Carregando…</p>';
  api('myorders',{}).then(function(r){app.innerHTML='<h2>Meus pedidos</h2>'+(r.orders.length?r.orders.map(function(o){
   return '<div class="card"><h3>Pedido #'+o.id+' — '+esc(o.status)+'</h3><p>'+esc(o.customer_name)+' · '+money(+o.total_cents)+'</p><ul>'+o.items.map(function(i){return '<li>'+esc(i.label)+' ('+esc(i.station)+': '+esc(i.status)+')</li>';}).join('')+'</ul>'
@@ -98,13 +120,15 @@ function vPainel(){
  if(!user)return ir('entrar'); app.innerHTML='<p>Carregando painel…</p>';
  var papel=user.role;
  if(papel==='cozinha'||papel==='bar'){
-  api('stationqueue',{station:papel}).then(function(r){app.innerHTML='<h2>Fila — '+papel+'</h2>'+(r.items.length?r.items.map(function(i){
-   return '<div class="card"><h3>#'+i.order_id+' '+esc(i.label)+'</h3><p>'+esc(i.customer_name)+' · '+esc(i.status)+'</p><button class="btn azul" data-item="'+i.id+'" data-st="preparando">Preparando</button> <button class="btn" data-item="'+i.id+'" data-st="pronto">Pronto</button></div>';}).join(''):'<p>Fila vazia. Respira, chapeiro.</p>');
+  api('stationqueue',{station:papel}).then(function(r){app.innerHTML='<h2>'+AREAS[papel]+' — comandas recebidas</h2><p>Tu recebe os pedidos aqui: prepara e marca pronto.</p>'+(r.items.length?r.items.map(function(i){
+   var cam=[];try{cam=JSON.parse(i.layers||'[]');}catch(e){} return '<div class="card"><h3>#'+i.order_id+' '+esc(i.label)+'</h3><p>'+esc(i.customer_name)+' · '+esc(i.status)+'</p>'+(cam.length?'<p>Montagem: '+cam.map(function(k){var g=item(k);return esc(g?g.name:k);}).join(' → ')+'</p>':'')+'<button class="btn azul" data-item="'+i.id+'" data-st="preparando">Preparando</button> <button class="btn" data-item="'+i.id+'" data-st="pronto">Pronto</button></div>';}).join(''):'<p>Fila vazia. Respira, chapeiro.</p>');
    app.querySelectorAll('[data-item]').forEach(function(b){b.onclick=function(){api('setitemstatus',{itemId:+b.dataset.item,status:b.dataset.st}).then(vPainel);};});});
  }else if(papel==='dono'){
   api('ownerdashboard',{}).then(function(r){app.innerHTML='<h2>Painel do dono</h2><div class="grid"><div class="card"><h3>Hoje</h3><p>'+r.today.c+' pedidos · '+money(+r.today.t)+'</p></div>'
    +'<div class="card"><h3>Últimos 7 dias</h3>'+r.week.map(function(d){return '<p>'+esc(d.d)+': '+money(+d.t)+'</p>';}).join('')+'</div>'
    +'<div class="card"><h3>Alertas de estoque</h3>'+(r.alerts.map(function(a){return '<p>'+esc(a.name)+': '+a.stockQty+' (mín. '+a.minStock+')</p>';}).join('')||'<p>Tudo abastecido.</p>')+'</div></div>'
+   +'<div class="card"><h3>Supervisão das filas</h3><p>Chapa aguardando: '+(r.queues?r.queues.cozinha:0)+'</p><p>Bar aguardando: '+(r.queues?r.queues.bar:0)+'</p><h3>Pedidos recentes</h3>'+(r.recentOrders||[]).map(function(o){return '<p>#'+o.id+' '+esc(o.customer_name)+' · '+esc(o.status)+' · '+money(+o.total_cents)+'</p>';}).join('')+'</div>'
+   +'<div class="card"><h3>Equipe</h3>'+(r.team||[]).map(function(t){return '<p>'+esc(t.name)+' — '+esc(t.role)+' ('+esc(t.username)+')</p>';}).join('')+'</div></div>'
    +'<div class="card"><h3>Cardápio e preços</h3>'+catalogo.map(function(i){return '<p>'+esc(i.name)+' <input type="number" step="0.01" value="'+(i.priceCents/100)+'" id="preco-'+i.id+'" style="width:110px;display:inline"> <button class="chip" data-preco="'+i.id+'">salvar</button></p>';}).join('')+'</div>'
    +'<div class="card"><h3>Informações da casa</h3><label>Sobre<textarea id="setAbout">'+esc(settings.about)+'</textarea></label><label>Telefone<input id="setPhone" value="'+esc(settings.phone)+'"></label><label>WhatsApp<input id="setWhats" value="'+esc(settings.whatsapp)+'"></label><label>E-mail<input id="setEmail" value="'+esc(settings.email)+'"></label><label>Instagram<input id="setInsta" value="'+esc(settings.instagram)+'"></label><button class="btn" id="salvarSettings">Salvar informações</button></div>';
    app.querySelectorAll('[data-preco]').forEach(function(b){b.onclick=function(){var i=catalogo.find(function(x){return x.id===+b.dataset.preco;});
@@ -130,9 +154,10 @@ function vPainel(){
   app.innerHTML='<h2>Estoque</h2>'+catalogo.map(function(i){return '<div class="card"><b>'+esc(i.name)+'</b> '+(i.stockQty<=i.minStock?'⚠️ abaixo do mínimo':'')
    +'<label>Quantidade<input type="number" id="est-'+i.id+'" value="'+i.stockQty+'"></label><label>Mínimo<input type="number" id="min-'+i.id+'" value="'+i.minStock+'"></label><button class="btn" data-estoque="'+i.id+'">Salvar contagem</button></div>';}).join('');
   app.querySelectorAll('[data-estoque]').forEach(function(b){b.onclick=function(){api('stockadjust',{ingredientId:+b.dataset.estoque,stockQty:+document.getElementById('est-'+b.dataset.estoque).value,minStock:+document.getElementById('min-'+b.dataset.estoque).value}).then(function(){alert('Estoque salvo');});};});
- }else app.innerHTML='<p>Teu perfil é de cliente. Bora montar um lanche?</p>';
+ }else return ir('montar');
 }
 function render(){
+ if(viewsPermitidas().indexOf(view)<0)view=telaInicial();
  topo();
  if(view==='jogo'){app.innerHTML='<div id="jogo"></div>';window.ZBGame(document.getElementById('jogo'),api,esc);}
  else if(view==='entrar')vEntrar(); else if(view==='conta')vConta(); else if(view==='pedidos')vPedidos();
