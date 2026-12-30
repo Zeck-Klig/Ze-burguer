@@ -1,169 +1,888 @@
-// Zé Burger — site: montar lanche, pedidos, login/avatar, painéis por área
-(function(){
-var app=document.getElementById('app'),catalogo=[],settings=null,user=null,token=localStorage.getItem('zb-token')||'';
-var view=localStorage.getItem('zb-view')||'montar';
-var rascunho=JSON.parse(localStorage.getItem('zb-draft')||'{"nome":"Meu lanche","camadas":[],"comanda":[]}');
-function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
-function money(c){return 'R$ '+((+c||0)/100).toFixed(2).replace('.',',');}
-function api(action,data){data=data||{};data.token=token;return fetch('api.php?action='+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}).then(function(r){return r.json();}).then(function(j){if(!j.ok)throw new Error(j.error||'Erro');return j;});}
-function salvarRascunho(){localStorage.setItem('zb-draft',JSON.stringify(rascunho));}
-function item(k){return catalogo.find(function(i){return i.key===k;});}
-function precoCamadas(){return rascunho.camadas.reduce(function(t,k){var i=item(k);return t+(i?i.priceCents:0);},0);}
-var cores={pao:'#f4a950',blend:'#7a3b12',queijo:'#ffb703',acompanhamento:'#7ac74f',molho:'#e63946',bebida:'#4cc9f0',shake:'#f7a8c4',porcao:'#ffd166'};
-// Matriz de acesso: cada perfil tem tela inicial e menu próprios.
-// Cliente monta/pede/acompanha/joga; chapa e bar só recebem comandas;
-// dono supervisiona; financeiro, compras e estoque só a própria área.
-var AREAS={cozinha:'Fila da chapa',bar:'Fila do bar',dono:'Painel do dono',financeiro:'Financeiro',compras:'Compras e Fornecedor',estoque:'Estoque'};
-function ehEquipe(){return !!(user&&AREAS[user.role]);}
-function telaInicial(){return ehEquipe()?'painel':'montar';}
-function viewsPermitidas(){
- var pub=['sobre','enderecos','contato'];
- if(!user)return['montar','jogo','entrar'].concat(pub);
- if(user.role==='cliente')return['montar','jogo','pedidos','conta'].concat(pub);
- if(user.role==='dono')return['painel','pedidos','conta'].concat(pub);
- return['painel','conta'].concat(pub);
-}
-function menuDoPerfil(){
- if(!user)return[['montar','Montar lanche'],['jogo','Jogo']];
- if(user.role==='cliente')return[['montar','Montar lanche'],['jogo','Jogo'],['pedidos','Meus pedidos']];
- if(user.role==='dono')return[['painel','Painel do dono'],['pedidos','Pedidos da casa']];
- return[['painel',AREAS[user.role]]];
-}
-function topo(){
- document.getElementById('mascoteTopo').innerHTML=window.ZBAvatar(user?user.avatar:null);
- var botoes=menuDoPerfil().map(function(m){return '<button data-view="'+m[0]+'">'+m[1]+'</button>';}).join('');
- document.getElementById('navTopo').innerHTML=botoes
-  +'<button id="btnTema" title="Tema claro, automático ou escuro">Tema</button>'
-  +'<button id="btnEntrar">'+(user?esc(user.name.split(' ')[0]+' ('+user.role+')'):'Entrar')+'</button>';
- document.getElementById('menuViews').innerHTML=botoes
-  +'<button data-view="sobre">Sobre nós</button><button data-view="enderecos">Endereços</button><button data-view="contato">Contato</button>'
-  +(user?'<button data-view="conta">Minha conta</button>':'<button data-view="entrar">Entrar</button>');
-   var bt=document.getElementById('btnTema'); if(bt){bt.onclick=function(){tema=temas[(temas.indexOf(tema)+1)%3];localStorage.setItem('zb-tema',tema);aplicarTema();}; aplicarTema();}
-}
-function ir(v){if(viewsPermitidas().indexOf(v)<0)v=telaInicial();view=v;localStorage.setItem('zb-view',v);document.getElementById('menuLateral').hidden=true;render();window.scrollTo(0,0);}
-document.querySelectorAll('[data-view]').forEach(function(b){b.onclick=function(){ir(b.dataset.view);};});
-document.getElementById('btnMenu').onclick=function(){document.getElementById('menuLateral').hidden=false;};
-document.getElementById('fecharMenu').onclick=function(){document.getElementById('menuLateral').hidden=true;};
-document.getElementById('btnEntrar').onclick=function(){ir(user?'conta':'entrar');};
-var temas=['auto','light','dark'];var tema=localStorage.getItem('zb-tema')||'auto';
-function aplicarTema(){document.documentElement.dataset.theme=tema;var bt=document.getElementById('btnTema');if(bt)bt.textContent='Tema: '+({auto:'Automático',light:'Claro',dark:'Escuro'})[tema];}
-aplicarTema();document.getElementById('ano').textContent=new Date().getFullYear();
-window.addEventListener('scroll',function(){localStorage.setItem('zb-scroll-'+view,String(window.scrollY));},{passive:true});
-function restaurarScroll(){var y=+localStorage.getItem('zb-scroll-'+view)||0;if(y)requestAnimationFrame(function(){window.scrollTo(0,y);});}
+/* ============================================================
+   Zé Burger — aplicativo (telas)
+   Cliente monta e pede; chapa e bar recebem comandas; dono,
+   financeiro, compras e estoque veem só a área deles.
+   O rascunho (lanche, comanda, tela e rolagem) salva sozinho
+   no aparelho: recarregar não perde nada nem volta ao topo.
+   ============================================================ */
+(function () {
+  'use strict';
 
-function vMontar(){
- if(ehEquipe())return ir('painel');
- var cats=[['pao','Pão'],['blend','Blend'],['queijo','Queijo'],['acompanhamento','Acompanhamentos'],['molho','Molhos']];
- var classicos=[['X-Tudo do Zé',['pao-brioche','blend-classico','queijo-cheddar','bacon','ovo','alface','tomate','molho-casa']],['Smash da Esquina',['pao-gergelim','blend-smash','queijo-mucarela','picles','molho-ketchup']],['Veggie Neon',['pao-integral','blend-veggie','queijo-prato','alface','tomate','cebola-roxa']]];
- app.innerHTML='<section class="hero"><h1>Monta teu lanche, sem regra e sem julgamento</h1><p>Camada por camada, vendo a pilha se formar e o preço ao vivo. O Zé monta, tu manda.</p></section>'
- +'<div class="grid" style="margin-top:14px"><div class="card"><h2>Clássicos da casa</h2>'+classicos.map(function(c,i){return '<button class="chip" data-classico="'+i+'">'+esc(c[0])+'</button>';}).join('')
- +'<h2>Teu lanche</h2><label>Nome do lanche<input id="nomeLanche" value="'+esc(rascunho.nome)+'"></label><div class="pilha">'
- +(rascunho.camadas.length?rascunho.camadas.map(function(k){var i=item(k);return '<div class="camada" style="background:'+(cores[i?i.category:'pao'])+'">'+esc(i?i.name:k)+'</div>';}).join(''):'<p>Comanda em branco por enquanto.<br>Monta um lanche aqui em cima e adiciona ao pedido.</p>')
- +'</div><p class="preco">'+money(precoCamadas())+'</p><button class="btn" id="addLanche">Adicionar ao pedido</button> <button class="btn azul" id="limpar">Limpar</button></div>'
- +'<div class="card"><h2>Ingredientes</h2>'+cats.map(function(c){return '<h3>'+c[1]+'</h3>'+catalogo.filter(function(i){return i.category===c[0]&&i.active;}).map(function(i){return '<button class="chip" data-add="'+i.key+'">'+esc(i.name)+' · '+money(i.priceCents)+'</button>';}).join('');}).join('')
- +'<h3>Bebidas, shakes e porções</h3>'+catalogo.filter(function(i){return['bebida','shake','porcao'].indexOf(i.category)>=0&&i.active;}).map(function(i){return '<button class="chip" data-extra="'+i.key+'">'+esc(i.name)+' · '+money(i.priceCents)+'</button>';}).join('')+'</div>'
- +'<div class="card"><h2>Comanda</h2>'+(rascunho.comanda.length?rascunho.comanda.map(function(it,i){return '<p>'+esc(it.label)+' <button class="chip" data-remover="'+i+'">remover</button></p>';}).join(''):'<p>Nada por aqui ainda.</p>')
- +'<button class="btn" id="enviarPedido">Enviar pedido pra hamburgueria</button><p id="msgPedido"></p></div></div>';
- app.querySelectorAll('[data-add]').forEach(function(b){b.onclick=function(){rascunho.camadas.push(b.dataset.add);salvarRascunho();vMontar();};});
- app.querySelectorAll('[data-classico]').forEach(function(b){b.onclick=function(){var c=classicos[+b.dataset.classico];rascunho.nome=c[0];rascunho.camadas=c[1].slice();salvarRascunho();vMontar();};});
- app.querySelectorAll('[data-extra]').forEach(function(b){b.onclick=function(){var i=item(b.dataset.extra);rascunho.comanda.push({label:i.name,itemKey:i.key,category:i.category});salvarRascunho();vMontar();};});
- app.querySelectorAll('[data-remover]').forEach(function(b){b.onclick=function(){rascunho.comanda.splice(+b.dataset.remover,1);salvarRascunho();vMontar();};});
- document.getElementById('nomeLanche').oninput=function(e){rascunho.nome=e.target.value;salvarRascunho();};
- document.getElementById('limpar').onclick=function(){rascunho.camadas=[];salvarRascunho();vMontar();};
- document.getElementById('addLanche').onclick=function(){if(!rascunho.camadas.some(function(k){return item(k)&&item(k).category==='pao';})||!rascunho.camadas.some(function(k){return item(k)&&item(k).category==='blend';})){alert('Lanche precisa de pão e blend.');return;}
-  rascunho.comanda.push({label:rascunho.nome,category:'lanche',layers:rascunho.camadas.slice()});rascunho.camadas=[];salvarRascunho();vMontar();};
- document.getElementById('enviarPedido').onclick=function(){if(!user){ir('entrar');return;}
-  api('placeorder',{items:rascunho.comanda}).then(function(r){rascunho.comanda=[];salvarRascunho();document.getElementById('msgPedido').textContent='Pedido #'+r.orderId+' recebido! Total '+money(r.totalCents);})
-  .catch(function(e){document.getElementById('msgPedido').textContent=e.message;});};
- restaurarScroll();
-}
-function avatarEditor(atual){
- var a=Object.assign({bone:'azul',roupa:'listrada',camadas:2,formato:'redondo',tamanho:1,expressao:'feliz',acessorio:'espatula'},atual||{});
- function grupo(campo,opcoes){return '<p><b>'+campo+'</b></p><div class="avatarOpcoes">'+opcoes.map(function(o){return '<button type="button" class="chip'+(String(a[campo])===String(o)?' sel':'')+'" data-av="'+campo+':'+o+'">'+o+'</button>';}).join('')+'</div>';}
- return {html:'<div id="avPrevia">'+window.ZBAvatar(a)+'</div>'+grupo('bone',['azul','laranja','preto','vermelho','verde'])+grupo('roupa',['listrada','avental','terno'])+grupo('camadas',[1,2,3,4,5])+grupo('formato',['redondo','largao'])+grupo('tamanho',[0.8,1,1.2])+grupo('expressao',['feliz','surpreso'])+grupo('acessorio',['espatula','oculos','coroa']),
-  ligar:function(){app.querySelectorAll('[data-av]').forEach(function(b){b.onclick=function(){var p=b.dataset.av.split(':');a[p[0]]=isNaN(+p[1])?p[1]:+p[1];document.getElementById('avPrevia').innerHTML=window.ZBAvatar(a);
-   app.querySelectorAll('[data-av^="'+p[0]+':"]').forEach(function(x){x.classList.toggle('sel',x===b);});};});},
-  valor:function(){return a;}};
-}
-function vEntrar(){
- var ed=avatarEditor(null);
- app.innerHTML='<div class="grid"><div class="card"><h2>Entrar</h2><label>Usuário<input id="u"></label><label>PIN<input id="p" type="password" inputmode="numeric"></label><button class="btn" id="login">Entrar</button><p id="msg"></p></div>'
- +'<div class="card"><h2>Criar conta</h2><label>Nome<input id="rn"></label><label>Usuário<input id="ru"></label><label>PIN (4+ dígitos)<input id="rp" type="password" inputmode="numeric"></label><h3>Teu mascote</h3>'+ed.html+'<button class="btn" id="registrar">Criar conta</button></div></div>';
- ed.ligar();
- function entrar(r){token=r.token;user=r.user;localStorage.setItem('zb-token',token);topo();ir(telaInicial());}
- document.getElementById('login').onclick=function(){api('login',{username:document.getElementById('u').value,pin:document.getElementById('p').value}).then(entrar).catch(function(e){document.getElementById('msg').textContent=e.message;});};
- document.getElementById('registrar').onclick=function(){api('register',{name:document.getElementById('rn').value,username:document.getElementById('ru').value,pin:document.getElementById('rp').value,avatar:ed.valor()}).then(entrar).catch(function(e){alert(e.message);});};
-}
-function vConta(){
- if(!user)return ir('entrar'); var ed=avatarEditor(user.avatar);
- app.innerHTML='<div class="card"><h2>'+esc(user.name)+'</h2><p>Perfil: '+esc(user.role)+'</p>'+ed.html+'<button class="btn" id="salvarAv">Salvar mascote</button> <button class="btn azul" id="sair">Sair</button></div>';
- ed.ligar();
- document.getElementById('salvarAv').onclick=function(){api('updateavatar',{avatar:ed.valor()}).then(function(){user.avatar=ed.valor();topo();alert('Mascote salvo!');});};
- document.getElementById('sair').onclick=function(){api('logout',{}).finally(function(){token='';user=null;localStorage.removeItem('zb-token');topo();ir(telaInicial());});};
-}
-function vPedidos(){
- if(!user)return ir('entrar'); if(ehEquipe()&&user.role!=='dono')return ir('painel');
- app.innerHTML='<h2>Meus pedidos</h2><p>Carregando…</p>';
- api('myorders',{}).then(function(r){app.innerHTML='<h2>Meus pedidos</h2>'+(r.orders.length?r.orders.map(function(o){
-  return '<div class="card"><h3>Pedido #'+o.id+' — '+esc(o.status)+'</h3><p>'+esc(o.customer_name)+' · '+money(+o.total_cents)+'</p><ul>'+o.items.map(function(i){return '<li>'+esc(i.label)+' ('+esc(i.station)+': '+esc(i.status)+')</li>';}).join('')+'</ul>'
-  +(o.status==='pronto'?'<button class="btn" data-entregar="'+o.id+'">Marcar entregue</button>':'')
-  +(['recebido'].indexOf(o.status)>=0?'<button class="btn azul" data-cancelar="'+o.id+'">Cancelar</button>':'')+'</div>';}).join(''):'<p>Nenhum pedido ainda.</p>');
-  app.querySelectorAll('[data-entregar]').forEach(function(b){b.onclick=function(){api('setorderstatus',{orderId:+b.dataset.entregar,status:'entregue'}).then(vPedidos);};});
-  app.querySelectorAll('[data-cancelar]').forEach(function(b){b.onclick=function(){api('setorderstatus',{orderId:+b.dataset.cancelar,status:'cancelado'}).then(vPedidos);};});
- }).catch(function(e){app.innerHTML='<p>'+esc(e.message)+'</p>';});
-}
-function vSobre(){app.innerHTML='<div class="card"><h2>Sobre nós</h2><p>'+esc(settings?settings.about:'')+'</p>'+window.ZBAvatar(null)+'</div>';}
-function vEnderecos(){app.innerHTML='<h2>Endereços</h2><div class="grid">'+(settings?settings.addresses:[]).map(function(a){return '<div class="card"><h3>'+esc(a.name)+'</h3><p>'+esc(a.address)+'</p><p>'+esc(a.hours)+'</p></div>';}).join('')+'</div>';}
-function vContato(){app.innerHTML='<div class="card"><h2>Contato</h2><p>Telefone: '+esc(settings.phone)+'</p><p>WhatsApp: '+esc(settings.whatsapp)+'</p><p>E-mail: '+esc(settings.email)+'</p><p>Instagram: '+esc(settings.instagram)+'</p></div>';}
-function tabela(rows,cols){return '<table><tr>'+cols.map(function(c){return '<th>'+c[0]+'</th>';}).join('')+'</tr>'+rows.map(function(r){return '<tr>'+cols.map(function(c){return '<td>'+esc(c[1](r))+'</td>';}).join('')+'</tr>';}).join('')+'</table>';}
-function vPainel(){
- if(!user)return ir('entrar'); app.innerHTML='<p>Carregando painel…</p>';
- var papel=user.role;
- if(papel==='cozinha'||papel==='bar'){
-  api('stationqueue',{station:papel}).then(function(r){app.innerHTML='<h2>'+AREAS[papel]+' — comandas recebidas</h2><p>Tu recebe os pedidos aqui: prepara e marca pronto.</p>'+(r.items.length?r.items.map(function(i){
-   var cam=[];try{cam=JSON.parse(i.layers||'[]');}catch(e){} return '<div class="card"><h3>#'+i.order_id+' '+esc(i.label)+'</h3><p>'+esc(i.customer_name)+' · '+esc(i.status)+'</p>'+(cam.length?'<p>Montagem: '+cam.map(function(k){var g=item(k);return esc(g?g.name:k);}).join(' → ')+'</p>':'')+'<button class="btn azul" data-item="'+i.id+'" data-st="preparando">Preparando</button> <button class="btn" data-item="'+i.id+'" data-st="pronto">Pronto</button></div>';}).join(''):'<p>Fila vazia. Respira, chapeiro.</p>');
-   app.querySelectorAll('[data-item]').forEach(function(b){b.onclick=function(){api('setitemstatus',{itemId:+b.dataset.item,status:b.dataset.st}).then(vPainel);};});});
- }else if(papel==='dono'){
-  api('ownerdashboard',{}).then(function(r){app.innerHTML='<h2>Painel do dono</h2><div class="grid"><div class="card"><h3>Hoje</h3><p>'+r.today.c+' pedidos · '+money(+r.today.t)+'</p></div>'
-   +'<div class="card"><h3>Últimos 7 dias</h3>'+r.week.map(function(d){return '<p>'+esc(d.d)+': '+money(+d.t)+'</p>';}).join('')+'</div>'
-   +'<div class="card"><h3>Alertas de estoque</h3>'+(r.alerts.map(function(a){return '<p>'+esc(a.name)+': '+a.stockQty+' (mín. '+a.minStock+')</p>';}).join('')||'<p>Tudo abastecido.</p>')+'</div></div>'
-   +'<div class="card"><h3>Supervisão das filas</h3><p>Chapa aguardando: '+(r.queues?r.queues.cozinha:0)+'</p><p>Bar aguardando: '+(r.queues?r.queues.bar:0)+'</p><h3>Pedidos recentes</h3>'+(r.recentOrders||[]).map(function(o){return '<p>#'+o.id+' '+esc(o.customer_name)+' · '+esc(o.status)+' · '+money(+o.total_cents)+'</p>';}).join('')+'</div>'
-   +'<div class="card"><h3>Equipe</h3>'+(r.team||[]).map(function(t){return '<p>'+esc(t.name)+' — '+esc(t.role)+' ('+esc(t.username)+')</p>';}).join('')+'</div></div>'
-   +'<div class="card"><h3>Cardápio e preços</h3>'+catalogo.map(function(i){return '<p>'+esc(i.name)+' <input type="number" step="0.01" value="'+(i.priceCents/100)+'" id="preco-'+i.id+'" style="width:110px;display:inline"> <button class="chip" data-preco="'+i.id+'">salvar</button></p>';}).join('')+'</div>'
-   +'<div class="card"><h3>Informações da casa</h3><label>Sobre<textarea id="setAbout">'+esc(settings.about)+'</textarea></label><label>Telefone<input id="setPhone" value="'+esc(settings.phone)+'"></label><label>WhatsApp<input id="setWhats" value="'+esc(settings.whatsapp)+'"></label><label>E-mail<input id="setEmail" value="'+esc(settings.email)+'"></label><label>Instagram<input id="setInsta" value="'+esc(settings.instagram)+'"></label><button class="btn" id="salvarSettings">Salvar informações</button></div>';
-   app.querySelectorAll('[data-preco]').forEach(function(b){b.onclick=function(){var i=catalogo.find(function(x){return x.id===+b.dataset.preco;});
-    api('updateingredient',{ingredientId:i.id,name:i.name,priceCents:Math.round(parseFloat(document.getElementById('preco-'+i.id).value)*100),active:i.active}).then(function(){alert('Preço salvo');});};});
-   document.getElementById('salvarSettings').onclick=function(){settings.about=document.getElementById('setAbout').value;settings.phone=document.getElementById('setPhone').value;settings.whatsapp=document.getElementById('setWhats').value;settings.email=document.getElementById('setEmail').value;settings.instagram=document.getElementById('setInsta').value;
-    api('updatesettings',{settings:settings}).then(function(){alert('Informações salvas');});};});
- }else if(papel==='financeiro'){
-  api('finance',{}).then(function(r){app.innerHTML='<h2>Financeiro</h2><p class="preco">Saldo '+money(+r.summary.balance)+' · hoje '+money(+r.summary.today)+'</p>'
-   +'<div class="card"><h3>Lançamento manual</h3><label>Descrição<input id="finLabel"></label><label>Valor (negativo = saída)<input id="finValor" type="number" step="0.01"></label><button class="btn" id="finAdd">Lançar</button></div>'
-   +tabela(r.transactions,[['#',function(x){return x.id;}],['Tipo',function(x){return x.kind;}],['Descrição',function(x){return x.label;}],['Valor',function(x){return money(+x.amount_cents);}],['Quando',function(x){return x.created_at;}]]);
-   document.getElementById('finAdd').onclick=function(){api('financeadd',{label:document.getElementById('finLabel').value,amountCents:Math.round(parseFloat(document.getElementById('finValor').value)*100)}).then(vPainel);};});
- }else if(papel==='compras'){
-  api('supplies',{}).then(function(r){app.innerHTML='<h2>Compras e Fornecedor</h2><div class="card"><h3>Novo fornecedor</h3><label>Nome<input id="supNome"></label><label>Contato<input id="supContato"></label><button class="btn" id="supAdd">Cadastrar</button></div>'
-   +'<div class="card"><h3>Pedido de compra</h3><label>Fornecedor<select id="buySup">'+r.suppliers.map(function(s){return '<option value="'+s.id+'">'+esc(s.name)+'</option>';}).join('')+'</select></label>'
-   +'<label>Ingrediente<select id="buyIng">'+catalogo.map(function(i){return '<option value="'+i.id+'">'+esc(i.name)+'</option>';}).join('')+'</select></label>'
-   +'<label>Quantidade<input id="buyQty" type="number" value="20"></label><label>Custo total (R$)<input id="buyCost" type="number" step="0.01"></label><button class="btn" id="buyAdd">Pedir</button></div>'
-   +'<h3>Pedidos</h3>'+r.purchases.map(function(p){return '<div class="card"><p>#'+p.id+' '+esc(p.ingredient_name)+' x'+p.qty+' — '+esc(p.supplier_name)+' · '+money(+p.cost_cents)+' · '+esc(p.status)+'</p>'
-     +(p.status==='pedido'?'<button class="btn" data-compra="'+p.id+'" data-st="recebido">Receber (entra no estoque)</button> <button class="btn azul" data-compra="'+p.id+'" data-st="cancelado">Cancelar</button>':'')+'</div>';}).join('');
-   document.getElementById('supAdd').onclick=function(){api('addsupplier',{name:document.getElementById('supNome').value,contact:document.getElementById('supContato').value}).then(vPainel);};
-   document.getElementById('buyAdd').onclick=function(){api('createpurchase',{supplierId:+document.getElementById('buySup').value,ingredientId:+document.getElementById('buyIng').value,qty:+document.getElementById('buyQty').value,costCents:Math.round(parseFloat(document.getElementById('buyCost').value||0)*100)}).then(vPainel);};
-   app.querySelectorAll('[data-compra]').forEach(function(b){b.onclick=function(){api('setpurchasestatus',{purchaseId:+b.dataset.compra,status:b.dataset.st}).then(vPainel);};});});
- }else if(papel==='estoque'){
-  app.innerHTML='<h2>Estoque</h2>'+catalogo.map(function(i){return '<div class="card"><b>'+esc(i.name)+'</b> '+(i.stockQty<=i.minStock?'⚠️ abaixo do mínimo':'')
-   +'<label>Quantidade<input type="number" id="est-'+i.id+'" value="'+i.stockQty+'"></label><label>Mínimo<input type="number" id="min-'+i.id+'" value="'+i.minStock+'"></label><button class="btn" data-estoque="'+i.id+'">Salvar contagem</button></div>';}).join('');
-  app.querySelectorAll('[data-estoque]').forEach(function(b){b.onclick=function(){api('stockadjust',{ingredientId:+b.dataset.estoque,stockQty:+document.getElementById('est-'+b.dataset.estoque).value,minStock:+document.getElementById('min-'+b.dataset.estoque).value}).then(function(){alert('Estoque salvo');});};});
- }else return ir('montar');
-}
-function render(){
- if(viewsPermitidas().indexOf(view)<0)view=telaInicial();
- topo();
- if(view==='jogo'){app.innerHTML='<div id="jogo"></div>';window.ZBGame(document.getElementById('jogo'),api,esc);}
- else if(view==='entrar')vEntrar(); else if(view==='conta')vConta(); else if(view==='pedidos')vPedidos();
- else if(view==='sobre')vSobre(); else if(view==='enderecos')vEnderecos(); else if(view==='contato')vContato();
- else if(view==='painel')vPainel(); else vMontar();
-}
-api('bootstrap',{}).then(function(r){catalogo=r.catalog;settings=r.settings;user=r.user;render();})
- .catch(function(e){app.innerHTML='<div class="card"><h2>Quase lá</h2><p>'+esc(e.message)+'</p><p>Se acabou de subir os arquivos, crie o config.php e abra o instalar.php uma vez.</p></div>';});
+  var app = document.getElementById('app');
+  var navTopo = document.getElementById('navTopo');
+  var menuLateral = document.getElementById('menuLateral');
+  var fundoMenu = document.getElementById('fundoMenu');
+  var menuVistas = document.getElementById('menuVistas');
+
+  /* ---------- estado ---------- */
+  var catalogo = window.ZB_DADOS.catalogo;
+  var casa = window.ZB_DADOS.casa;
+  var usuario = null;
+  var token = localStorage.getItem('zb-v2-token') || '';
+  var vista = localStorage.getItem('zb-v2-vista') || 'montar';
+  var rascunho = lerJson('zb-v2-rascunho', { nome: 'Meu lanche', camadas: [], comanda: [] });
+  var categoriaAtual = 'pao';
+  var pararJogo = null;
+  var rolagemPorVista = lerJson('zb-v2-rolagem', {});
+
+  function lerJson(chave, padrao) {
+    try { return JSON.parse(localStorage.getItem(chave)) || padrao; }
+    catch (e) { return padrao; }
+  }
+  function salvarRascunho() {
+    localStorage.setItem('zb-v2-rascunho', JSON.stringify(rascunho));
+  }
+
+  /* ---------- utilidades ---------- */
+  function esc(texto) {
+    return String(texto == null ? '' : texto).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function dinheiro(centavos) {
+    return 'R$ ' + ((Number(centavos) || 0) / 100).toFixed(2).replace('.', ',');
+  }
+  function itemPorChave(chave) {
+    return catalogo.find(function (i) { return i.key === chave; });
+  }
+  var CORES_CATEGORIA = {
+    pao: '#f4a950', blend: '#7a3b12', queijo: '#ffb703',
+    acompanhamento: '#7ac74f', molho: '#e63946',
+    bebida: '#4cc9f0', shake: '#f7a8c4', porcao: '#ffd166'
+  };
+
+  // Chama o backend: local (localStorage) ou PHP, conforme a hospedagem.
+  // Na versão InfinityFree, window.ZB_USAR_PHP vem ligado no index.
+  function api(acao, dados) {
+    dados = dados || {};
+    dados.token = token;
+    if (window.ZB_USAR_PHP) {
+      return fetch('api.php?action=' + acao + '&i=1&data=' +
+        encodeURIComponent(JSON.stringify(dados)))
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+          if (!j.ok) throw new Error(j.error || 'Erro no servidor.');
+          return j;
+        });
+    }
+    return window.ZB_API_LOCAL(acao, dados);
+  }
+
+  /* ---------- matriz de acesso: quem vê o quê ---------- */
+  function papel() { return usuario ? usuario.role : 'visitante'; }
+
+  function vistasPermitidas() {
+    switch (papel()) {
+      case 'cozinha': return ['fila', 'conta', 'sobre', 'enderecos', 'contato'];
+      case 'bar': return ['fila', 'conta', 'sobre', 'enderecos', 'contato'];
+      case 'dono': return ['painel', 'fila', 'cardapio', 'casa', 'conta', 'sobre', 'enderecos', 'contato'];
+      case 'financeiro': return ['caixa', 'conta', 'sobre', 'enderecos', 'contato'];
+      case 'compras': return ['compras', 'conta', 'sobre', 'enderecos', 'contato'];
+      case 'estoque': return ['estoque', 'conta', 'sobre', 'enderecos', 'contato'];
+      case 'cliente': return ['montar', 'pedidos', 'jogo', 'conta', 'sobre', 'enderecos', 'contato'];
+      default: return ['montar', 'jogo', 'entrar', 'sobre', 'enderecos', 'contato'];
+    }
+  }
+  function telaInicial() {
+    return { cozinha: 'fila', bar: 'fila', dono: 'painel', financeiro: 'caixa',
+             compras: 'compras', estoque: 'estoque' }[papel()] || 'montar';
+  }
+  var ROTULOS = {
+    montar: 'Montar lanche', jogo: 'Jogo do Zé', entrar: 'Entrar',
+    pedidos: 'Meus pedidos', conta: 'Minha conta', fila: 'Fila de pedidos',
+    painel: 'Painel do dono', cardapio: 'Cardápio e preços', casa: 'Informações da casa',
+    caixa: 'Caixa', compras: 'Compras', estoque: 'Estoque',
+    sobre: 'Sobre nós', enderecos: 'Endereços', contato: 'Contato'
+  };
+
+  function irPara(novaVista) {
+    rolagemPorVista[vista] = window.scrollY;
+    localStorage.setItem('zb-v2-rolagem', JSON.stringify(rolagemPorVista));
+    vista = novaVista;
+    localStorage.setItem('zb-v2-vista', vista);
+    fecharMenu();
+    desenhar();
+  }
+
+  /* ---------- topo e menu lateral ---------- */
+  function desenharTopo() {
+    document.getElementById('mascoteTopo').innerHTML =
+      window.ZB_MASCOTE.desenhar(usuario ? usuario.avatar : null);
+    var principais = vistasPermitidas().filter(function (v) {
+      return ['sobre', 'enderecos', 'contato'].indexOf(v) < 0;
+    }).slice(0, 4);
+    navTopo.innerHTML = principais.map(function (v) {
+      return '<button data-ir="' + v + '"' + (vista === v ? ' class="ativo"' : '') + '>' +
+        esc(ROTULOS[v]) + '</button>';
+    }).join('') + (usuario
+      ? '<button data-sair="1">Sair (' + esc(usuario.name) + ')</button>' : '');
+    ligarNavegacao(navTopo);
+
+    menuVistas.innerHTML = vistasPermitidas().map(function (v) {
+      return '<button data-ir="' + v + '">' + esc(ROTULOS[v]) + '</button>';
+    }).join('') + (usuario ? '<button data-sair="1">Sair da conta</button>' : '');
+    ligarNavegacao(menuVistas);
+  }
+
+  function ligarNavegacao(raiz) {
+    raiz.querySelectorAll('[data-ir]').forEach(function (b) {
+      b.onclick = function () { irPara(b.dataset.ir); };
+    });
+    raiz.querySelectorAll('[data-sair]').forEach(function (b) {
+      b.onclick = sair;
+    });
+  }
+
+  function abrirMenu() { menuLateral.hidden = false; fundoMenu.hidden = false; }
+  function fecharMenu() { menuLateral.hidden = true; fundoMenu.hidden = true; }
+  document.getElementById('botaoMenu').onclick = abrirMenu;
+  document.getElementById('fecharMenu').onclick = fecharMenu;
+  fundoMenu.onclick = fecharMenu;
+
+  function sair() {
+    api('logout', {}).catch(function () { /* sessão local já vai embora */ });
+    token = ''; usuario = null;
+    localStorage.removeItem('zb-v2-token');
+    vista = 'montar';
+    recarregar();
+  }
+
+  /* ---------- tema claro / automático / escuro ---------- */
+  var seletorTema = document.getElementById('seletorTema');
+  seletorTema.value = localStorage.getItem('zb-v2-tema') || 'auto';
+  document.documentElement.dataset.tema = seletorTema.value;
+  seletorTema.onchange = function () {
+    document.documentElement.dataset.tema = seletorTema.value;
+    localStorage.setItem('zb-v2-tema', seletorTema.value);
+  };
+  document.getElementById('ano').textContent = new Date().getFullYear();
+
+  /* ============================================================
+     Tela: montar lanche (cliente e visitante)
+     ============================================================ */
+  function precoDasCamadas() {
+    return rascunho.camadas.reduce(function (soma, chave) {
+      var i = itemPorChave(chave);
+      return soma + (i && i.priceCents ? i.priceCents : 0);
+    }, 0);
+  }
+  function totalComanda() {
+    var extras = rascunho.comanda.reduce(function (soma, linha) {
+      var i = itemPorChave(linha.chave);
+      return soma + (i && i.priceCents ? i.priceCents * linha.quantidade : 0);
+    }, 0);
+    return precoDasCamadas() + extras;
+  }
+
+  function htmlPilha() {
+    if (!rascunho.camadas.length) {
+      return '<p class="pilha-vazia">Comanda em branco por enquanto.<br>' +
+        'Monta um lanche aqui e adiciona ao pedido.</p>';
+    }
+    return '<div class="pilha">' + rascunho.camadas.map(function (chave, indice) {
+      var i = itemPorChave(chave);
+      if (!i) return '';
+      var classe = 'camada';
+      if (i.category === 'pao' && indice === rascunho.camadas.length - 1) classe += ' pao-topo';
+      if (i.category === 'pao' && indice === 0) classe += ' pao-base';
+      return '<div class="' + classe + '" style="background:' +
+        (CORES_CATEGORIA[i.category] || '#ffd166') + '">' + esc(i.name) + '</div>';
+    }).join('') + '</div>';
+  }
+
+  function vistaMontar() {
+    var classicos = window.ZB_DADOS.classicos.map(function (c, indice) {
+      var preco = c.camadas.reduce(function (s, k) {
+        var i = itemPorChave(k); return s + (i ? i.priceCents || 0 : 0);
+      }, 0);
+      return '<div class="cartao"><h3>' + esc(c.nome) + '</h3><p>' + esc(c.descricao) + '</p>' +
+        '<p class="preco">' + dinheiro(preco) + '</p>' +
+        '<button class="botao secundario" data-classico="' + indice + '">Montar esse</button></div>';
+    }).join('');
+
+    var categorias = window.ZB_DADOS.categorias.map(function (c) {
+      return '<button data-categoria="' + c.key + '"' +
+        (categoriaAtual === c.key ? ' class="ativo"' : '') + '>' + esc(c.nome) + '</button>';
+    }).join('');
+
+    var itens = catalogo
+      .filter(function (i) { return i.category === categoriaAtual && i.active; })
+      .map(function (i) {
+        return '<button class="item" data-adicionar="' + i.key + '">' +
+          '<span class="ponto" style="background:' + (CORES_CATEGORIA[i.category] || '#ffd166') + '"></span>' +
+          '<b>' + esc(i.name) + '</b><span class="preco">' + dinheiro(i.priceCents) + '</span></button>';
+      }).join('');
+
+    var linhasComanda = rascunho.comanda.map(function (linha, indice) {
+      var i = itemPorChave(linha.chave);
+      if (!i) return '';
+      return '<div class="comanda-linha"><span>' + linha.quantidade + '× ' + esc(i.name) + '</span>' +
+        '<span>' + dinheiro((i.priceCents || 0) * linha.quantidade) +
+        ' <button class="botao claro" data-remover-extra="' + indice + '">−</button></span></div>';
+    }).join('');
+
+    app.innerHTML =
+      '<section class="hero"><div class="mascote-grande">' +
+      window.ZB_MASCOTE.desenhar(usuario ? usuario.avatar : null) + '</div>' +
+      '<div><span class="selo-1994">★ Desde 1994 · smash na chapa ★</span>' +
+      '<h1>Monta teu lanche, do teu jeito!</h1>' +
+      '<p>Camada por camada na tela, preço somando ao vivo e o pedido direto para a chapa. Sem regra e sem julgamento.</p>' +
+      '<p class="slogan">“O Zé monta, tu manda!”</p></div></section>' +
+      '<div class="faixa-frases">SMASH NA CHAPA ★ MILKSHAKE GELADO ★ MONTA DO TEU JEITO ★ GORJETA NO JOGO ★ ZÉ BURGER ★</div>' +
+
+      '<h2>Clássicos do Zé</h2><p class="mudo">Um toque e o lanche cai montado na bancada — aí tu ajusta do teu jeito.</p><div class="grade">' + classicos + '</div>' +
+
+      '<div class="montador">' +
+      '<section class="cartao pilha-cartao"><h2>Bancada de montagem</h2>' +
+      '<label>Nome do lanche<input id="nomeLanche" value="' + esc(rascunho.nome) + '" maxlength="60"></label>' +
+      htmlPilha() +
+      '<p class="total">Lanche: ' + dinheiro(precoDasCamadas()) + '</p>' +
+      '<div class="linha-botoes">' +
+      '<button class="botao claro" id="desfazerCamada">Desfazer camada</button>' +
+      '<button class="botao claro" id="limparLanche">Limpar</button></div>' +
+      '<h3>🧾 Comanda</h3>' +
+      (linhasComanda || '<p class="mudo">Bebidas, shakes e porções entram aqui.</p>') +
+      '<p class="total">Total: ' + dinheiro(totalComanda()) + '</p>' +
+      '<div id="recadoPedido"></div>' +
+      '<div class="linha-botoes"><button class="botao" id="enviarPedido">' +
+      (usuario ? 'Enviar pedido para a chapa!' : 'Entrar para pedir') + '</button></div>' +
+      '</section>' +
+
+      '<section class="cartao"><h2>Ingredientes</h2>' +
+      '<p class="mudo">Toca pra adicionar: pão, blend, queijo e molho vão pra pilha; ' +
+      'bebida, shake e porção vão pra comanda.</p>' +
+      '<div class="categorias">' + categorias + '</div>' +
+      '<div class="itens">' + itens + '</div></section>' +
+      '</div>';
+
+    app.querySelectorAll('[data-classico]').forEach(function (b) {
+      b.onclick = function () {
+        var c = window.ZB_DADOS.classicos[Number(b.dataset.classico)];
+        rascunho.nome = c.nome;
+        rascunho.camadas = c.camadas.slice();
+        salvarRascunho(); desenhar();
+      };
+    });
+    app.querySelectorAll('[data-categoria]').forEach(function (b) {
+      b.onclick = function () { categoriaAtual = b.dataset.categoria; desenhar(); };
+    });
+    app.querySelectorAll('[data-adicionar]').forEach(function (b) {
+      b.onclick = function () {
+        var i = itemPorChave(b.dataset.adicionar);
+        if (['bebida', 'shake', 'porcao'].indexOf(i.category) >= 0) {
+          var linha = rascunho.comanda.find(function (l) { return l.chave === i.key; });
+          if (linha) linha.quantidade += 1;
+          else rascunho.comanda.push({ chave: i.key, quantidade: 1 });
+        } else {
+          rascunho.camadas.push(i.key);
+        }
+        salvarRascunho(); desenhar();
+      };
+    });
+    app.querySelectorAll('[data-remover-extra]').forEach(function (b) {
+      b.onclick = function () {
+        var linha = rascunho.comanda[Number(b.dataset.removerExtra)];
+        linha.quantidade -= 1;
+        if (linha.quantidade <= 0) rascunho.comanda.splice(Number(b.dataset.removerExtra), 1);
+        salvarRascunho(); desenhar();
+      };
+    });
+    document.getElementById('nomeLanche').oninput = function (e) {
+      rascunho.nome = e.target.value; salvarRascunho();
+    };
+    document.getElementById('desfazerCamada').onclick = function () {
+      rascunho.camadas.pop(); salvarRascunho(); desenhar();
+    };
+    document.getElementById('limparLanche').onclick = function () {
+      rascunho = { nome: 'Meu lanche', camadas: [], comanda: [] };
+      salvarRascunho(); desenhar();
+    };
+    document.getElementById('enviarPedido').onclick = function () {
+      if (!usuario) { irPara('entrar'); return; }
+      var totalItens = (rascunho.camadas.length ? 1 : 0) +
+        rascunho.comanda.reduce(function (s, l) { return s + l.quantidade; }, 0);
+      if (totalItens > 12) {
+        app.querySelector('#recadoPedido').innerHTML =
+          '<p class="erro">A comanda encheu: são no máximo 12 itens por pedido. Fecha esse e abre outro!</p>';
+        return;
+      }
+      var extras = [];
+      rascunho.comanda.forEach(function (linha) {
+        for (var n = 0; n < linha.quantidade; n++) extras.push(linha.chave);
+      });
+      api('placeorder', { nome: rascunho.nome, camadas: rascunho.camadas, extras: extras })
+        .then(function (r) {
+          rascunho = { nome: 'Meu lanche', camadas: [], comanda: [] };
+          salvarRascunho();
+          app.querySelector('#recadoPedido').innerHTML =
+            '<p class="aviso">Pedido #' + r.order.id + ' na chapa! A cozinha e o bar já receberam a comanda.</p>';
+          setTimeout(function () { irPara('pedidos'); }, 900);
+        })
+        .catch(function (e) {
+          app.querySelector('#recadoPedido').innerHTML =
+            '<p class="erro">' + esc(e.message) + '</p>';
+        });
+    };
+  }
+
+  /* ============================================================
+     Tela: entrar / criar conta (com avatar do mascote)
+     ============================================================ */
+  function editorAvatar(configAtual, aoMudar) {
+    var config = Object.assign({}, window.ZB_MASCOTE.PADRAO, configAtual || {});
+    function grupo(titulo, campo, opcoes) {
+      return '<label>' + titulo + '</label><div class="opcoes-avatar">' +
+        opcoes.map(function (o) {
+          var ativo = campo === 'camadas'
+            ? config.camadas.indexOf(o.key) >= 0
+            : config[campo] === o.key;
+          return '<button type="button" data-avatar-campo="' + campo + '" data-avatar-valor="' +
+            o.key + '"' + (ativo ? ' class="ativo"' : '') + '>' + esc(o.nome) + '</button>';
+        }).join('') + '</div>';
+    }
+    return {
+      html: '<div class="avatar-preview" id="avatarPreview">' +
+        window.ZB_MASCOTE.desenhar(config) + '</div>' +
+        grupo('Boné', 'bone', window.ZB_MASCOTE.OPCOES.bone) +
+        grupo('Roupa', 'roupa', window.ZB_MASCOTE.OPCOES.roupa) +
+        grupo('Expressão', 'expressao', window.ZB_MASCOTE.OPCOES.expressao) +
+        grupo('Formato', 'formato', window.ZB_MASCOTE.OPCOES.formato) +
+        grupo('Tamanho', 'tamanho', window.ZB_MASCOTE.OPCOES.tamanho) +
+        grupo('Camadas do teu mascote', 'camadas', window.ZB_MASCOTE.OPCOES.camadas),
+      ligar: function (raiz) {
+        raiz.querySelectorAll('[data-avatar-campo]').forEach(function (b) {
+          b.onclick = function () {
+            var campo = b.dataset.avatarCampo, valor = b.dataset.avatarValor;
+            if (campo === 'camadas') {
+              var pos = config.camadas.indexOf(valor);
+              if (pos >= 0) config.camadas.splice(pos, 1);
+              else config.camadas.push(valor);
+            } else {
+              config[campo] = valor;
+            }
+            raiz.querySelector('#avatarPreview').innerHTML = window.ZB_MASCOTE.desenhar(config);
+            raiz.querySelectorAll('[data-avatar-campo="' + campo + '"]').forEach(function (x) {
+              var ativo = campo === 'camadas'
+                ? config.camadas.indexOf(x.dataset.avatarValor) >= 0
+                : config[campo] === x.dataset.avatarValor;
+              x.classList.toggle('ativo', ativo);
+            });
+            if (aoMudar) aoMudar(config);
+          };
+        });
+      },
+      config: function () { return config; }
+    };
+  }
+
+  function vistaEntrar() {
+    var editor = editorAvatar(null);
+    app.innerHTML =
+      '<div class="grade">' +
+      '<section class="cartao"><h2>Entrar</h2><div id="recadoEntrar"></div>' +
+      '<label>Usuário<input id="loginUsuario" autocomplete="username"></label>' +
+      '<label>PIN<input id="loginPin" type="password" inputmode="numeric" autocomplete="current-password"></label>' +
+      '<div class="linha-botoes"><button class="botao" id="botaoEntrar">Entrar</button></div>' +
+      '<p class="mudo">Contas da equipe entram com o usuário da área (dono, cozinha, bar, ' +
+      'financeiro, compras, estoque) e caem direto no seu trabalho.</p></section>' +
+
+      '<section class="cartao"><h2>Criar conta de cliente</h2><div id="recadoCadastro"></div>' +
+      '<label>Teu nome<input id="cadNome"></label>' +
+      '<label>Usuário<input id="cadUsuario" autocomplete="username"></label>' +
+      '<label>PIN (4+ números)<input id="cadPin" type="password" inputmode="numeric"></label>' +
+      '<h3>🎨 Teu mascote</h3><p class="mudo">Monta tua versão do Zé pra ser tua foto de perfil.</p>' +
+      editor.html +
+      '<div class="linha-botoes"><button class="botao" id="botaoCadastrar">Criar conta e entrar</button></div>' +
+      '</section></div>';
+    editor.ligar(app);
+
+    document.getElementById('botaoEntrar').onclick = function () {
+      api('login', {
+        username: document.getElementById('loginUsuario').value,
+        pin: document.getElementById('loginPin').value
+      }).then(function (r) {
+        token = r.token; usuario = r.user;
+        localStorage.setItem('zb-v2-token', token);
+        vista = telaInicial();
+        recarregar();
+      }).catch(function (e) {
+        document.getElementById('recadoEntrar').innerHTML =
+          '<p class="erro">' + esc(e.message) + '</p>';
+      });
+    };
+    document.getElementById('botaoCadastrar').onclick = function () {
+      api('register', {
+        name: document.getElementById('cadNome').value,
+        username: document.getElementById('cadUsuario').value,
+        pin: document.getElementById('cadPin').value,
+        avatar: editor.config()
+      }).then(function (r) {
+        token = r.token; usuario = r.user;
+        localStorage.setItem('zb-v2-token', token);
+        vista = 'montar';
+        recarregar();
+      }).catch(function (e) {
+        document.getElementById('recadoCadastro').innerHTML =
+          '<p class="erro">' + esc(e.message) + '</p>';
+      });
+    };
+  }
+
+  function vistaConta() {
+    var editor = editorAvatar(usuario.avatar);
+    app.innerHTML = '<section class="cartao"><h2>👤 Minha conta</h2>' +
+      '<p><b>' + esc(usuario.name) + '</b> (@' + esc(usuario.username) + ') — ' +
+      esc({ cliente: 'cliente', dono: 'dono', cozinha: 'chapa', bar: 'bar',
+            financeiro: 'financeiro', compras: 'compras', estoque: 'estoque' }[usuario.role]) + '</p>' +
+      '<h3>🎨 Teu mascote</h3>' + editor.html +
+      '<div id="recadoConta"></div>' +
+      '<div class="linha-botoes"><button class="botao" id="salvarAvatar">Salvar mascote</button>' +
+      '<button class="botao claro" data-sair="1">Sair da conta</button></div></section>';
+    editor.ligar(app);
+    ligarNavegacao(app);
+    document.getElementById('salvarAvatar').onclick = function () {
+      api('updateavatar', { avatar: editor.config() }).then(function (r) {
+        usuario = r.user;
+        document.getElementById('recadoConta').innerHTML =
+          '<p class="aviso">Mascote salvo! Ele já aparece no topo.</p>';
+        desenharTopo();
+      }).catch(function (e) {
+        document.getElementById('recadoConta').innerHTML =
+          '<p class="erro">' + esc(e.message) + '</p>';
+      });
+    };
+  }
+
+  /* ============================================================
+     Tela: meus pedidos (cliente acompanha; dono vê todos)
+     ============================================================ */
+  function seloStatus(status) {
+    var rotulo = { aguardando: '⏳ Aguardando', preparando: '🔥 Preparando',
+                   pronto: '🔔 Pronto!', entregue: '✅ Entregue', cancelado: '✕ Cancelado' }[status];
+    return '<span class="selo ' + status + '">' + rotulo + '</span>';
+  }
+  function htmlPedido(pedido, comPreco) {
+    return '<div class="cartao"><h3>Pedido #' + pedido.id + ' — ' + esc(pedido.nome) + ' ' +
+      seloStatus(pedido.status) + '</h3>' +
+      '<p class="mudo">' + esc(pedido.clienteNome) + ' · ' +
+      new Date(pedido.criadoEm).toLocaleString('pt-BR') + '</p>' +
+      pedido.itens.map(function (i) {
+        return '<div class="comanda-linha"><span>' + esc(i.nome) +
+          ' <small>(' + (i.estacao === 'bar' ? 'bar' : 'chapa') + ')</small></span>' +
+          seloStatus(i.status) + '</div>';
+      }).join('') +
+      (comPreco && pedido.totalCents != null
+        ? '<p class="total">Total: ' + dinheiro(pedido.totalCents) + '</p>' : '') +
+      '</div>';
+  }
+
+  function vistaPedidos() {
+    app.innerHTML = '<h2>🧾 Meus pedidos</h2><div id="listaPedidos"><p class="carregando">Buscando…</p></div>';
+    api('myorders', {}).then(function (r) {
+      document.getElementById('listaPedidos').innerHTML = r.orders.length
+        ? r.orders.map(function (p) {
+            var cancelar = p.status === 'aguardando'
+              ? '<div class="linha-botoes"><button class="botao claro" data-cancelar="' + p.id + '">Cancelar pedido</button></div>'
+              : '';
+            return htmlPedido(p, true).replace('</div>', cancelar + '</div>');
+          }).join('')
+        : '<div class="cartao"><p>Nenhum pedido ainda. Monta um lanche e manda pra chapa! 🍔</p></div>';
+      app.querySelectorAll('[data-cancelar]').forEach(function (b) {
+        b.onclick = function () {
+          api('setorderstatus', { orderId: Number(b.dataset.cancelar), status: 'cancelado' })
+            .then(vistaPedidos)
+            .catch(function (e) { alert(e.message); });
+        };
+      });
+    }).catch(mostrarErro);
+  }
+
+  /* ============================================================
+     Tela: fila da estação (chapa recebe lanches; bar, bebidas)
+     ============================================================ */
+  function vistaFila() {
+    var estacao = papel() === 'bar' ? 'bar' : 'cozinha';
+    app.innerHTML = '<h2>' + (estacao === 'bar' ? '🥤 Fila do bar' : '🔥 Fila da chapa') + '</h2>' +
+      '<p class="mudo">Aqui só chegam comandas: marca preparando e pronto, item a item.</p>' +
+      '<div id="listaFila"><p class="carregando">Buscando comandas…</p></div>';
+    api('stationqueue', { estacao: estacao }).then(function (r) {
+      document.getElementById('listaFila').innerHTML = r.orders.length
+        ? r.orders.map(function (p) {
+            var itens = p.itens.map(function (i) { var indice = i.indice;
+              var botoes = '';
+              if (i.status === 'aguardando') {
+                botoes = '<button class="botao secundario" data-item="' + p.id + ':' + indice + ':preparando">Preparando</button>';
+              } else if (i.status === 'preparando') {
+                botoes = '<button class="botao" data-item="' + p.id + ':' + indice + ':pronto">Pronto 🔔</button>';
+              }
+              return '<div class="comanda-linha"><span>' + esc(i.nome) + '</span>' +
+                '<span>' + seloStatus(i.status) + ' ' + botoes + '</span></div>';
+            }).join('');
+            var entregar = p.status === 'pronto'
+              ? '<div class="linha-botoes"><button class="botao" data-entregar="' + p.id + '">Entregar pedido</button></div>'
+              : '';
+            return '<div class="cartao"><h3>Pedido #' + p.id + ' — ' + esc(p.nome) + ' ' +
+              seloStatus(p.status) + '</h3><p class="mudo">' + esc(p.clienteNome) + '</p>' +
+              itens + entregar + '</div>';
+          }).join('')
+        : '<div class="cartao"><p>Fila vazia. Respira, toma uma água. 💧</p></div>';
+
+      app.querySelectorAll('[data-item]').forEach(function (b) {
+        b.onclick = function () {
+          var partes = b.dataset.item.split(':');
+          api('setitemstatus', {
+            orderId: Number(partes[0]), itemIndex: Number(partes[1]), status: partes[2]
+          }).then(vistaFila).catch(function (e) { alert(e.message); });
+        };
+      });
+      app.querySelectorAll('[data-entregar]').forEach(function (b) {
+        b.onclick = function () {
+          api('setorderstatus', { orderId: Number(b.dataset.entregar), status: 'entregue' })
+            .then(vistaFila).catch(function (e) { alert(e.message); });
+        };
+      });
+    }).catch(mostrarErro);
+  }
+
+  /* ============================================================
+     Telas do dono: painel, cardápio, informações da casa
+     ============================================================ */
+  function vistaPainel() {
+    app.innerHTML = '<h2>📊 Painel do dono</h2><div id="painel"><p class="carregando">Somando o dia…</p></div>';
+    api('ownerdashboard', {}).then(function (r) {
+      document.getElementById('painel').innerHTML =
+        '<div class="numeros">' +
+        '<div class="cartao numero"><b>' + r.pedidosHoje + '</b>pedidos hoje</div>' +
+        '<div class="cartao numero"><b>' + dinheiro(r.faturamentoHojeCents) + '</b>faturamento de hoje</div>' +
+        '<div class="cartao numero"><b>' + (r.porStatus.preparando || 0) + '</b>preparando agora</div>' +
+        '<div class="cartao numero"><b>' + (r.porStatus.pronto || 0) + '</b>prontos pra entregar</div>' +
+        '</div>' +
+        '<div class="grade">' +
+        '<section class="cartao"><h3>⭐ Mais pedidos</h3>' +
+        (r.maisPedidos.length
+          ? '<ol>' + r.maisPedidos.map(function (i) {
+              return '<li>' + esc(i.nome) + ' — ' + i.quantidade + '×</li>';
+            }).join('') + '</ol>'
+          : '<p class="mudo">Ainda sem pedidos.</p>') + '</section>' +
+        '<section class="cartao"><h3>⚠️ Alertas de estoque</h3>' +
+        (r.alertasEstoque.length
+          ? r.alertasEstoque.map(function (i) {
+              return '<div class="comanda-linha"><span>' + esc(i.nome) + '</span><b>' +
+                i.stockQty + ' (mín. ' + i.minStock + ')</b></div>';
+            }).join('')
+          : '<p class="mudo">Estoque tranquilo.</p>') + '</section>' +
+        '<section class="cartao"><h3>📅 Últimos 7 dias</h3>' +
+        r.ultimos7Dias.map(function (d) {
+          return '<div class="comanda-linha"><span>' + esc(d.dia) + '</span><b>' +
+            dinheiro(d.totalCents) + '</b></div>';
+        }).join('') + '</section></div>';
+    }).catch(mostrarErro);
+  }
+
+  function vistaCardapio() {
+    var linhas = catalogo.map(function (i) {
+      return '<div class="comanda-linha"><span><b>' + esc(i.name) + '</b> ' +
+        '<small>(' + esc(i.category) + ')</small></span>' +
+        '<span><input type="number" step="0.50" min="0" id="preco-' + i.id + '" value="' +
+        ((i.priceCents || 0) / 100).toFixed(2) + '" style="width:110px;display:inline-block"> ' +
+        '<button class="botao claro" data-salvar-preco="' + i.id + '">Salvar</button> ' +
+        '<button class="botao claro" data-alternar-item="' + i.id + '">' +
+        (i.active ? 'Pausar' : 'Ativar') + '</button></span></div>';
+    }).join('');
+    app.innerHTML = '<h2>📋 Cardápio e preços</h2>' +
+      '<section class="cartao">' + linhas + '</section>' +
+      '<section class="cartao"><h3>➕ Item novo</h3><div id="recadoItem"></div>' +
+      '<label>Nome<input id="novoNome"></label>' +
+      '<label>Categoria<select id="novoCategoria">' +
+      window.ZB_DADOS.categorias.map(function (c) {
+        return '<option value="' + c.key + '">' + esc(c.nome) + '</option>';
+      }).join('') + '</select></label>' +
+      '<label>Preço (R$)<input id="novoPreco" type="number" step="0.50" min="0"></label>' +
+      '<label>Estoque inicial<input id="novoEstoque" type="number" min="0" value="20"></label>' +
+      '<div class="linha-botoes"><button class="botao" id="adicionarItem">Adicionar ao cardápio</button></div></section>';
+
+    app.querySelectorAll('[data-salvar-preco]').forEach(function (b) {
+      b.onclick = function () {
+        var id = Number(b.dataset.salvarPreco);
+        var valor = document.getElementById('preco-' + id).value;
+        if (valor === '') { alert('Preço em branco não salva.'); return; }
+        api('updateingredient', { ingredientId: id, priceCents: Math.round(Number(valor) * 100) })
+          .then(recarregar).catch(function (e) { alert(e.message); });
+      };
+    });
+    app.querySelectorAll('[data-alternar-item]').forEach(function (b) {
+      b.onclick = function () {
+        var i = catalogo.find(function (x) { return x.id === Number(b.dataset.alternarItem); });
+        api('updateingredient', { ingredientId: i.id, active: !i.active })
+          .then(recarregar).catch(function (e) { alert(e.message); });
+      };
+    });
+    document.getElementById('adicionarItem').onclick = function () {
+      api('addingredient', {
+        name: document.getElementById('novoNome').value,
+        category: document.getElementById('novoCategoria').value,
+        priceCents: Math.round(Number(document.getElementById('novoPreco').value || 0) * 100),
+        stockQty: Number(document.getElementById('novoEstoque').value || 0)
+      }).then(recarregar).catch(function (e) {
+        document.getElementById('recadoItem').innerHTML =
+          '<p class="erro">' + esc(e.message) + '</p>';
+      });
+    };
+  }
+
+  function vistaCasa() {
+    app.innerHTML = '<h2>🏠 Informações da casa</h2><section class="cartao">' +
+      '<div id="recadoCasa"></div>' +
+      '<label>Sobre nós<textarea id="casaSobre" rows="4">' + esc(casa.about) + '</textarea></label>' +
+      casa.addresses.map(function (a, i) {
+        return '<label>Unidade ' + (i + 1) + ' — nome<input id="casaNome' + i + '" value="' + esc(a.name) + '"></label>' +
+          '<label>Endereço<input id="casaEndereco' + i + '" value="' + esc(a.address) + '"></label>' +
+          '<label>Horários<input id="casaHorario' + i + '" value="' + esc(a.hours) + '"></label>';
+      }).join('') +
+      '<label>Telefone<input id="casaTelefone" value="' + esc(casa.phone) + '"></label>' +
+      '<label>WhatsApp<input id="casaWhatsapp" value="' + esc(casa.whatsapp) + '"></label>' +
+      '<label>E-mail<input id="casaEmail" value="' + esc(casa.email) + '"></label>' +
+      '<label>Instagram<input id="casaInstagram" value="' + esc(casa.instagram) + '"></label>' +
+      '<div class="linha-botoes"><button class="botao" id="salvarCasa">Salvar informações</button></div></section>';
+    document.getElementById('salvarCasa').onclick = function () {
+      var settings = {
+        about: document.getElementById('casaSobre').value,
+        addresses: casa.addresses.map(function (_, i) {
+          return {
+            name: document.getElementById('casaNome' + i).value,
+            address: document.getElementById('casaEndereco' + i).value,
+            hours: document.getElementById('casaHorario' + i).value
+          };
+        }),
+        phone: document.getElementById('casaTelefone').value,
+        whatsapp: document.getElementById('casaWhatsapp').value,
+        email: document.getElementById('casaEmail').value,
+        instagram: document.getElementById('casaInstagram').value
+      };
+      api('updatesettings', { settings: settings }).then(function (r) {
+        casa = r.settings;
+        document.getElementById('recadoCasa').innerHTML =
+          '<p class="aviso">Informações salvas e já valendo no site.</p>';
+      }).catch(function (e) {
+        document.getElementById('recadoCasa').innerHTML =
+          '<p class="erro">' + esc(e.message) + '</p>';
+      });
+    };
+  }
+
+  /* ============================================================
+     Financeiro, compras e estoque
+     ============================================================ */
+  function vistaCaixa() {
+    app.innerHTML = '<h2>💵 Caixa</h2><div id="caixa"><p class="carregando">Contando…</p></div>';
+    api('finance', {}).then(function (r) {
+      document.getElementById('caixa').innerHTML =
+        '<div class="numeros">' +
+        '<div class="cartao numero"><b>' + dinheiro(r.resumo.entradasDiaCents) + '</b>entradas de hoje</div>' +
+        '<div class="cartao numero"><b>' + dinheiro(r.resumo.saidasDiaCents) + '</b>saídas de hoje</div>' +
+        '<div class="cartao numero"><b>' + dinheiro(r.resumo.saldoCents) + '</b>saldo geral</div></div>' +
+        '<section class="cartao"><h3>Lançamento manual</h3><div id="recadoCaixa"></div>' +
+        '<label>Tipo<select id="caixaTipo"><option value="entrada">Entrada</option>' +
+        '<option value="saida">Saída</option></select></label>' +
+        '<label>Descrição<input id="caixaDescricao" placeholder="Ex.: gás da chapa"></label>' +
+        '<label>Valor (R$)<input id="caixaValor" type="number" step="0.50" min="0"></label>' +
+        '<div class="linha-botoes"><button class="botao" id="lancarCaixa">Lançar</button></div></section>' +
+        '<section class="cartao"><h3>Últimos lançamentos</h3>' +
+        (r.lancamentos.length ? r.lancamentos.map(function (l) {
+          return '<div class="comanda-linha"><span>' + (l.tipo === 'entrada' ? '⬆️' : '⬇️') + ' ' +
+            esc(l.descricao) + ' <small>' + new Date(l.criadoEm).toLocaleString('pt-BR') + '</small></span>' +
+            '<b>' + (l.tipo === 'entrada' ? '+' : '−') + dinheiro(l.valorCents) + '</b></div>';
+        }).join('') : '<p class="mudo">Nada lançado ainda.</p>') + '</section>';
+      document.getElementById('lancarCaixa').onclick = function () {
+        api('financeadd', {
+          tipo: document.getElementById('caixaTipo').value,
+          descricao: document.getElementById('caixaDescricao').value,
+          valorCents: Math.round(Number(document.getElementById('caixaValor').value || 0) * 100)
+        }).then(vistaCaixa).catch(function (e) {
+          document.getElementById('recadoCaixa').innerHTML =
+            '<p class="erro">' + esc(e.message) + '</p>';
+        });
+      };
+    }).catch(mostrarErro);
+  }
+
+  function vistaCompras() {
+    app.innerHTML = '<h2>🛒 Compras e fornecedores</h2><div id="compras"><p class="carregando">Buscando…</p></div>';
+    api('supplies', {}).then(function (r) {
+      document.getElementById('compras').innerHTML =
+        '<section class="cartao"><h3>Fornecedores</h3>' +
+        r.fornecedores.map(function (f) {
+          return '<div class="comanda-linha"><span><b>' + esc(f.name) + '</b><br><small>' +
+            esc(f.contact) + ' · ' + esc(f.notes) + '</small></span></div>';
+        }).join('') +
+        '<h3>➕ Fornecedor novo</h3><div id="recadoFornecedor"></div>' +
+        '<label>Nome<input id="fornNome"></label>' +
+        '<label>Contato<input id="fornContato"></label>' +
+        '<label>Observação<input id="fornObs"></label>' +
+        '<div class="linha-botoes"><button class="botao secundario" id="adicionarFornecedor">Cadastrar</button></div></section>' +
+
+        '<section class="cartao"><h3>📦 Pedido de compra novo</h3><div id="recadoCompra"></div>' +
+        '<label>Fornecedor<select id="compraFornecedor">' +
+        r.fornecedores.map(function (f) {
+          return '<option value="' + f.id + '">' + esc(f.name) + '</option>';
+        }).join('') + '</select></label>' +
+        '<label>Ingrediente<select id="compraIngrediente">' +
+        catalogo.map(function (i) {
+          return '<option value="' + i.id + '">' + esc(i.name) + '</option>';
+        }).join('') + '</select></label>' +
+        '<label>Quantidade<input id="compraQuantidade" type="number" min="1" value="20"></label>' +
+        '<label>Custo total (R$)<input id="compraCusto" type="number" step="0.50" min="0"></label>' +
+        '<div class="linha-botoes"><button class="botao" id="criarCompra">Criar pedido</button></div></section>' +
+
+        '<section class="cartao"><h3>Pedidos de compra</h3>' +
+        (r.compras.length ? r.compras.map(function (c) {
+          var botoes = c.status === 'pendente'
+            ? '<button class="botao" data-receber="' + c.id + '">Receber</button> ' +
+              '<button class="botao claro" data-cancelar-compra="' + c.id + '">Cancelar</button>'
+            : '<span class="selo">' + esc(c.status) + '</span>';
+          return '<div class="comanda-linha"><span>#' + c.id + ' · ' + c.quantidade + '× ' +
+            esc(c.ingredienteNome) + '<br><small>' + esc(c.fornecedorNome) + ' · ' +
+            dinheiro(c.custoCents) + '</small></span><span>' + botoes + '</span></div>';
+        }).join('') : '<p class="mudo">Nenhum pedido de compra ainda.</p>') + '</section>';
+
+      document.getElementById('adicionarFornecedor').onclick = function () {
+        api('addsupplier', {
+          name: document.getElementById('fornNome').value,
+          contact: document.getElementById('fornContato').value,
+          notes: document.getElementById('fornObs').value
+        }).then(vistaCompras).catch(function (e) {
+          document.getElementById('recadoFornecedor').innerHTML =
+            '<p class="erro">' + esc(e.message) + '</p>';
+        });
+      };
+      document.getElementById('criarCompra').onclick = function () {
+        api('createpurchase', {
+          fornecedorId: Number(document.getElementById('compraFornecedor').value),
+          ingredienteId: Number(document.getElementById('compraIngrediente').value),
+          quantidade: Number(document.getElementById('compraQuantidade').value),
+          custoCents: Math.round(Number(document.getElementById('compraCusto').value || 0) * 100)
+        }).then(vistaCompras).catch(function (e) {
+          document.getElementById('recadoCompra').innerHTML =
+            '<p class="erro">' + esc(e.message) + '</p>';
+        });
+      };
+      app.querySelectorAll('[data-receber]').forEach(function (b) {
+        b.onclick = function () {
+          api('setpurchasestatus', { purchaseId: Number(b.dataset.receber), status: 'recebido' })
+            .then(recarregar).catch(function (e) { alert(e.message); });
+        };
+      });
+      app.querySelectorAll('[data-cancelar-compra]').forEach(function (b) {
+        b.onclick = function () {
+          api('setpurchasestatus', { purchaseId: Number(b.dataset.cancelarCompra), status: 'cancelado' })
+            .then(vistaCompras).catch(function (e) { alert(e.message); });
+        };
+      });
+    }).catch(mostrarErro);
+  }
+
+  function vistaEstoque() {
+    var linhas = catalogo.map(function (i) {
+      var alerta = i.stockQty != null && i.stockQty <= i.minStock;
+      return '<div class="comanda-linha"><span><b>' + esc(i.name) + '</b>' +
+        (alerta ? ' ⚠️ abaixo do mínimo' : '') + '</span>' +
+        '<span>Qtd <input type="number" min="0" id="est-qtd-' + i.id + '" value="' + (i.stockQty || 0) +
+        '" style="width:80px;display:inline-block"> Mín. ' +
+        '<input type="number" min="0" id="est-min-' + i.id + '" value="' + (i.minStock || 0) +
+        '" style="width:70px;display:inline-block"> ' +
+        '<button class="botao claro" data-salvar-estoque="' + i.id + '">Salvar</button></span></div>';
+    }).join('');
+    app.innerHTML = '<h2>📦 Estoque</h2><p class="mudo">Contagem, perda e reposição manual. ' +
+      'Pedido enviado dá baixa sozinho; compra recebida entra sozinha.</p>' +
+      '<section class="cartao">' + linhas + '</section>';
+    app.querySelectorAll('[data-salvar-estoque]').forEach(function (b) {
+      b.onclick = function () {
+        var id = Number(b.dataset.salvarEstoque);
+        api('stockadjust', {
+          ingredientId: id,
+          stockQty: Number(document.getElementById('est-qtd-' + id).value),
+          minStock: Number(document.getElementById('est-min-' + id).value)
+        }).then(recarregar).catch(function (e) { alert(e.message); });
+      };
+    });
+  }
+
+  /* ============================================================
+     Sobre, endereços e contato (menu lateral)
+     ============================================================ */
+  function vistaSobre() {
+    app.innerHTML = '<section class="hero"><div class="mascote-grande">' +
+      window.ZB_MASCOTE.desenhar(null) + '</div><div><h1>Sobre nós</h1></div></section>' +
+      '<section class="cartao"><p>' + esc(casa.about) + '</p></section>';
+  }
+  function vistaEnderecos() {
+    app.innerHTML = '<h2>📍 Endereços</h2><div class="grade">' +
+      casa.addresses.map(function (a) {
+        return '<section class="cartao"><h3>' + esc(a.name) + '</h3><p>' + esc(a.address) +
+          '</p><p class="mudo">🕐 ' + esc(a.hours) + '</p></section>';
+      }).join('') + '</div>';
+  }
+  function vistaContato() {
+    app.innerHTML = '<h2>📞 Contato</h2><section class="cartao">' +
+      '<div class="comanda-linha"><span>Telefone</span><b>' + esc(casa.phone) + '</b></div>' +
+      '<div class="comanda-linha"><span>WhatsApp</span><b>' + esc(casa.whatsapp) + '</b></div>' +
+      '<div class="comanda-linha"><span>E-mail</span><b>' + esc(casa.email) + '</b></div>' +
+      '<div class="comanda-linha"><span>Instagram</span><b>' + esc(casa.instagram) + '</b></div>' +
+      '</section>';
+  }
+
+  function vistaJogo() {
+    app.innerHTML = '<div id="jogo"></div>';
+    pararJogo = window.ZB_JOGO.iniciar(
+      document.getElementById('jogo'), api, esc, catalogo, usuario);
+  }
+
+  function mostrarErro(e) {
+    app.innerHTML = '<div class="cartao"><p class="erro">' + esc(e.message) + '</p></div>';
+  }
+
+  /* ---------- desenho geral ---------- */
+  var VISTAS = {
+    montar: vistaMontar, entrar: vistaEntrar, conta: vistaConta,
+    pedidos: vistaPedidos, fila: vistaFila, painel: vistaPainel,
+    cardapio: vistaCardapio, casa: vistaCasa, caixa: vistaCaixa,
+    compras: vistaCompras, estoque: vistaEstoque, jogo: vistaJogo,
+    sobre: vistaSobre, enderecos: vistaEnderecos, contato: vistaContato
+  };
+
+  function desenhar() {
+    if (pararJogo) { pararJogo(); pararJogo = null; }
+    if (vistasPermitidas().indexOf(vista) < 0) vista = telaInicial();
+    desenharTopo();
+    VISTAS[vista]();
+    // Volta pra mesma altura de rolagem daquela tela (nada de topo forçado).
+    var altura = rolagemPorVista[vista] || 0;
+    requestAnimationFrame(function () { window.scrollTo(0, altura); });
+  }
+
+  window.addEventListener('scroll', function () {
+    rolagemPorVista[vista] = window.scrollY;
+  }, { passive: true });
+  window.addEventListener('beforeunload', function () {
+    rolagemPorVista[vista] = window.scrollY;
+    localStorage.setItem('zb-v2-rolagem', JSON.stringify(rolagemPorVista));
+    localStorage.setItem('zb-v2-vista', vista);
+  });
+
+  function recarregar() {
+    api('bootstrap', {}).then(function (r) {
+      catalogo = r.catalog;
+      casa = r.settings;
+      usuario = r.user;
+      desenhar();
+    }).catch(function () {
+      // Sem servidor por perto, o site abre com os dados embutidos.
+      desenhar();
+    });
+  }
+
+  // Primeira pintura imediata com os dados embutidos; o bootstrap
+  // atualiza por trás (preços, sessão, informações da casa).
+  desenhar();
+  recarregar();
 })();

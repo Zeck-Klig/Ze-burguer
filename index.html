@@ -1,26 +1,55 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-theme="auto">
+<html lang="pt-BR" data-tema="auto">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Zé Burger — Monta teu lanche</title>
-<meta name="description" content="Zé Burger: monte seu hambúrguer camada por camada, peça online e jogue o Plantão do Zé.">
-<link rel="stylesheet" href="css/style.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Zé Burger — Monta teu lanche</title>
+  <meta name="description" content="Zé Burger: monte seu hambúrguer camada por camada, peça online e jogue o Plantão do Zé.">
+  <link rel="stylesheet" href="css/estilo.css">
 </head>
 <body>
-<header id="topo">
-  <button id="btnMenu" aria-label="Abrir menu">☰</button>
-  <div class="logo"><span id="mascoteTopo"></span><div><strong>ZÉ BURGER</strong><small>O Zé monta, tu manda</small></div></div>
-  <nav id="navTopo"></nav>
-</header>
-<aside id="menuLateral" hidden>
-  <button id="fecharMenu">✕</button>
-  <h2>Zé Burger</h2>
-  <div id="menuViews"></div>
-</aside>
-<main id="app"><p class="carregando">Acendendo a chapa…</p></main>
-<footer>Zé Burger © <span id="ano"></span> — marca de Zeck Kliglinton Duarte</footer>
-<script src="js/avatar.js"></script>
-<script src="js/game.js"></script>
-<script src="js/app.js"></script>
+  <!-- Topo fixo: fica grudado ao rolar, em qualquer tela -->
+  <header id="topo">
+    <button id="botaoMenu" class="botao-icone" aria-label="Abrir menu">☰</button>
+    <div class="logo">
+      <span id="mascoteTopo" class="mascote-topo" aria-hidden="true"></span>
+      <div>
+        <strong>ZÉ BURGER</strong>
+        <small>O Zé monta, tu manda</small>
+      </div>
+    </div>
+    <nav id="navTopo" aria-label="Navegação principal"></nav>
+    <label class="seletor-tema">
+      <span class="sr-only">Tema</span>
+      <select id="seletorTema" aria-label="Escolher tema">
+        <option value="auto">Automático</option>
+        <option value="claro">Claro</option>
+        <option value="escuro">Escuro</option>
+      </select>
+    </label>
+  </header>
+
+  <!-- Menu lateral: atalhos, sobre, endereços e contato -->
+  <div id="fundoMenu" hidden></div>
+  <aside id="menuLateral" hidden aria-label="Menu lateral">
+    <button id="fecharMenu" class="botao-icone" aria-label="Fechar menu">✕</button>
+    <h2>Zé Burger</h2>
+    <div id="menuVistas"></div>
+  </aside>
+
+  <!-- Aqui o app desenha cada tela -->
+  <main id="app">
+    <p class="carregando">Acendendo a chapa…</p>
+  </main>
+
+  <footer>
+    Zé Burger © <span id="ano"></span> — marca de Zeck Kliglinton Duarte
+  </footer>
+
+  <script src="js/dados.js"></script>
+  <script src="js/backend-local.js"></script>
+  <script src="js/mascote.js"></script>
+  <script src="js/jogo.js"></script>
+  <script src="js/app.js"></script>
 </body>
 </html>

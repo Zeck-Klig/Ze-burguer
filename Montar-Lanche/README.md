@@ -5,3 +5,5 @@ Clássicos da casa, ingredientes por categoria (pão, blend, queijo, acompanhame
 **Onde está no código:** js/app.js (vMontar) e api.php (placeorder).
 
 Para reutilizar esta parte em outro projeto, copie o trecho indicado mantendo o cabeçalho de marca (ver `../MARCA.md`) e adapte nomes de tabelas/ações ao seu banco.
+
+**Onde está no código (v2):** `js/app.js` (tela montar), `js/dados.js` (catálogo e clássicos), `css/estilo.css` (pilha visual).
